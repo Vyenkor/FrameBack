@@ -168,7 +168,7 @@ Tab 按视觉顺序移动，方向键切换会话或分段选项，Esc 收起菜
 
 <img src="./Agent/Codex/FrameBack/FrameBack-lockup.svg" alt="FrameBack" width="204" height="48">
 
-产品名统一写作 FrameBack。横版标志由灰黑折面双箭头和字标组成，上箭头向右表示发送，下箭头向左表示接收。顶栏左侧使用[横版标志](./Agent/Codex/FrameBack/FrameBack-lockup.svg)，尺寸为 119 × 28px，折叠按钮紧邻标志右侧，间隔 8px。展开时标志与按钮整体对齐会话列表的水平中心，在顶栏内垂直居中。折叠后独立图形居中，右侧展开按钮保持相同间距。保留透明背景和原始比例，读屏名称为 FrameBack。
+产品名统一写作 FrameBack。横版标志由灰黑折面双箭头和字标组成，上箭头向右表示发送，下箭头向左表示接收。顶栏左侧使用[横版标志](./Agent/Codex/FrameBack/FrameBack-lockup.svg)，尺寸为 119 × 28px，折叠按钮紧邻标志右侧，间隔 8px。展开时标志与按钮整体对齐会话列表的水平中心，在顶栏内垂直居中。桌面端折叠后独立图形在侧栏居中，右侧展开按钮的左边缘与连接卡片左边缘对齐。保留透明背景和原始比例，读屏名称为 FrameBack。
 
 窗口图标和浏览器标签使用[独立图形](./Agent/Codex/FrameBack/FrameBack.svg)，单色印刷使用[深灰版](./Agent/Codex/FrameBack/FrameBack-mono.svg)。[Windows 图标](./Agent/Codex/FrameBack/FrameBack.ico)包含 16、20、24、32、48、64、256px 七档，16px 和 20px 使用纯色折面。
 
