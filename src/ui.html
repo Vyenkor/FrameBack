@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>轻量通讯助手</title>
+<style>
+*{box-sizing:border-box}
+:root{--blue:#505bc7;--soft:#e8eafd;--muted:#5e5e68;--green:#1d7553;--red:#a23845;--line:#eeeef0;--ease:cubic-bezier(.2,0,0,1);--pad:20px;--rail:216px}
+body{margin:0;background:#ededee;color:#222225;font:14px/1.5 "Inter Variable","Segoe UI","Microsoft YaHei UI",sans-serif;height:100dvh;display:grid;grid-template-columns:var(--rail) minmax(0,1fr);grid-template-rows:44px minmax(0,1fr);overflow:hidden}
+button,select,input{font-weight:500;line-height:20px;font-family:inherit;font-size:13px;color:inherit;height:34px;border-radius:8px;padding:0 12px;border:1px solid #85858f;background:white;min-width:0;transition:background 120ms var(--ease),transform 80ms var(--ease)}
+button,select{cursor:pointer}
+button,.flex,.tag,h2,header,.brand,.bar{display:flex;align-items:center;gap:6px}
+button{justify-content:center;white-space:nowrap;font-weight:500}
+button:hover,select:hover{background:#e9e9ed}
+button:active:enabled{transform:scale(.97)}
+button.primary{background:var(--blue);color:white;border-color:transparent}
+button.primary:hover{background:#454fb2}
+button:disabled{background:#e9e9ed;color:var(--muted);border-color:transparent;cursor:default}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+svg{width:16px;height:16px;flex:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2;fill:none}
+.brand{padding-left:18px;gap:9px;font-weight:650;letter-spacing:.3px}
+.brand svg{background:var(--blue);color:white;width:24px;height:24px;border-radius:7px;padding:2px}
+header{padding:0 16px 0 14px;gap:10px;min-width:0}
+header b{font-weight:600;white-space:nowrap}
+header .target{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header svg,.side svg{color:var(--muted)}
+header>svg:first-child,.active>svg,h2 svg{color:var(--blue)}
+aside{padding:12px 8px;display:flex;flex-direction:column;min-height:0}
+.bar{justify-content:space-between;gap:10px}
+.side{padding:0 8px 8px 12px;font-weight:600;color:var(--muted);font-size:13px}
+.icon{background:none;border:none;width:32px;height:32px;padding:0}
+.icon:hover,.session:hover{background:#e4e4e7}
+#tabs{overflow:auto;padding:4px 0;flex:1}
+.session{position:relative;justify-content:start;gap:10px;background:none;border:none;width:100%;height:40px;text-align:left;margin-bottom:4px;font-size:14px}
+.session:focus-visible{outline-offset:-3px}
+.session>svg,h2 svg{width:18px;height:18px}
+.session span{min-width:0;flex:1}
+.session small{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font:12px/18px Consolas,monospace;margin-top:2px}
+.active,.active:hover{background:#e1e1e2;font-weight:600}
+.active:before{content:"";background:var(--blue);position:absolute;left:0;width:3px;height:24px;border-radius:2px}
+.dot{width:8px;height:8px;background:#a1a1aa;border-radius:50%;flex:none}
+.online{background:var(--green)}
+.settings{border-top:1px solid #d9d9dd;padding:16px 8px 4px;display:grid;gap:12px}
+.settings select{background-color:#f8f8f9;border-color:#c9c9d0}
+main{background:#f8f8f9;margin:0 8px 8px 0;padding:var(--pad);border-radius:12px;display:flex;flex-direction:column;overflow:auto;gap:16px}
+section{flex:none;background:white;padding:16px 20px;border:1px solid #eaeaed;border-radius:12px;box-shadow:0 2px 6px #2222250d;min-width:0}
+h2{font-size:14px;line-height:22px;gap:8px;margin:0;font-weight:600}
+.tag{font-size:12px;padding:2px 6px;border-radius:4px;color:var(--muted);background:#efeff1;white-space:nowrap}
+.tag svg,.direction svg{width:14px;height:14px}
+.ok{background:#e5f4ed;color:var(--green)}
+.info{background:var(--soft);color:var(--blue)}
+.warn{background:#fbf1dc;color:#80541a}
+.error{background:#f9e8eb;color:var(--red)}
+.fields{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-top:14px}
+label{display:grid;gap:4px;color:#424249;font-size:13px;min-width:0;flex:1 1 var(--w,90px)}
+input,select{color:#222225;width:100%;font-size:14px}
+select{appearance:none;background:white var(--arrow) no-repeat right 9px center;padding-right:28px}
+input,.mono{font-family:"Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums;font-variant-ligatures:none}
+input:disabled,select:disabled{background-color:#f8f8f9;border-color:#dedee4;color:#424249;opacity:1;-webkit-text-fill-color:#424249;cursor:default}
+.segment{display:flex;gap:2px;background:#efeff1;border-radius:8px;padding:3px}
+.segment button{height:28px;background:transparent;border:none;color:var(--muted);padding:0 10px}
+.segment .chosen{background:white;color:var(--blue);font-weight:600;box-shadow:0 1px 3px #22222524;border-radius:6px}
+.action{margin-left:auto;min-width:96px}
+.note{font-size:12px;color:var(--muted)}
+.bad{color:var(--red);font-size:12px;margin-top:6px}
+[aria-invalid=true]{border-color:var(--red)}
+.log{flex:1;min-height:208px;display:flex;flex-direction:column;position:relative;padding:0;overflow:hidden}
+.log .bar{padding:16px 20px 12px}
+#records{overflow:auto;flex:1;overflow-anchor:none}
+.row{display:grid;grid-template-columns:116px 64px minmax(0,1fr);min-height:38px;align-items:start;padding:8px 20px;border-top:1px solid var(--line);font-size:13px;line-height:20px}
+.row:hover{background:#fafafd}
+.head,.head:hover{background:#f8f8f9;color:#5e5e68;min-height:36px;padding-block:7px;border-bottom:1px solid var(--line)}
+.row time{color:var(--muted)}
+.direction{font-weight:600;display:flex;align-items:center;gap:4px;color:#424249}
+.tx{color:var(--blue)}
+.bytes{word-spacing:3px;user-select:text}
+.empty{height:100%;display:grid;place-content:center;justify-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.empty svg{width:24px;height:24px}
+footer{border-top:1px solid var(--line);padding:9px 20px;color:var(--muted);display:flex;gap:18px;font-size:12px}
+#jump{position:absolute;right:20px;bottom:48px;box-shadow:0 3px 10px #22222520}
+[hidden]{display:none!important}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin 800ms linear infinite}
+@media(max-width:1099px){:root{--rail:192px;--pad:12px}}
+@media(max-width:830px){:root{--rail:152px}.brand{padding-left:8px;font-size:13px}.session{gap:5px;padding:0 6px}.row{grid-template-columns:100px 52px 1fr}.fields{gap:8px}}
+@media(max-width:640px){body{display:block;overflow:auto}.brand{padding:10px}header{padding:0 10px}aside{display:grid;grid-template-columns:48px 1fr;padding:6px}.side{font-size:0;padding:0}#tabs,.settings{display:flex;overflow:auto}.settings{grid-column:1/-1;border:0;padding:4px}.session{width:150px;flex:none}main{margin:0}.log{min-height:340px}.row{grid-template-columns:1fr 60px;padding:6px 14px}.row>div:last-child{grid-column:1/-1}.head{display:none}.bar{flex-wrap:wrap}}
+[data-motion=off] *,[data-motion=reduce] *{animation:none!important;transform:none!important}
+[data-motion=off] *{transition:none!important}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transform:none!important}}
+#raw{width:100%;resize:vertical;min-height:60px;border:1px solid #85858f;border-radius:8px;padding:9px 12px;color:#222225;font:14px/20px Consolas,monospace;overflow-wrap:anywhere}
+#raw[aria-invalid=true]{border-color:var(--red)}
+#request .bar{flex-wrap:wrap}
+#request .fields label:has(#raw){flex:1 1 340px}
+.action{min-width:34px;padding:0 8px}
+.session span{overflow:hidden;text-overflow:ellipsis}
+#tip{position:fixed;z-index:10;max-width:340px;background:#222225;color:white;border-radius:5px;font-size:12px;padding:5px 9px;pointer-events:none}
+</style>
+<div id="tip" hidden></div>
+<div class="brand"><i data-i="logo"></i>轻量通讯助手</div>
+<header id="crumb"></header>
+<aside>
+<div class="bar side">会话<button class="icon" id="add" title="新建会话" aria-label="新建会话"><i data-i="plus"></i></button></div>
+<div id="tabs" role="tablist" aria-label="设备会话" aria-orientation="vertical"></div>
+<div class="settings">
+<label>界面动效<select id="motion"><option value="auto">跟随系统</option><option value="reduce">减少动效</option><option value="off">关闭动效</option></select></label>
+</div>
+</aside>
+<main>
+<section id="linkCard"></section>
+<section id="request"></section>
+<section class="log">
+<div class="bar"><h2><i data-i="log"></i>报文</h2><div id="result" role="status"></div></div>
+<div class="row head"><span>时间</span><span>方向</span><div>十六进制原文</div></div>
+<div id="records" tabindex="0" aria-label="报文记录"></div>
+<button id="jump" hidden aria-label="最新报文" title="最新报文">↓</button>
+<footer id="count"></footer>
+</section>
+</main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const paths={
+logo:'M4 8H20L17 5M20 8L17 11M20 16H4L7 13M4 16L7 19',
+tcp:'M3 4H21V18H16V21H8V18H3ZM8 8V12M12 8V12M16 8V12',
+rtu:'M2 6H22L19 18H5ZM7 10H7.1M12 10H12.1M17 10H17.1M10 14H10.1M14 14H14.1',
+plus:'M5 12H19M12 5V19',next:'M9 6L15 12L9 18',down:'M6 9L12 15L18 9',
+plug:'M8 3V8M16 3V8M5 8H19V11A7 7 0 0 1 5 11ZM12 18V22',
+off:'M3 3L21 21M8 3V5M16 3V8M12 8H19V11L18 13M5 8V11A7 7 0 0 0 16 17M12 18V22',
+ok:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M7 12L10 15L17 8',
+clock:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 14',
+error:'M12 3L22 21H2ZM12 10V14M12 17V17.1',
+send:'M3 3L22 12L3 21L6 12ZM6 12H22',
+write:'M11 4H4V20H20V13M9 15L10 11L19 2L22 5L13 14Z',
+log:'M3 4H21V20H3ZM7 9L10 12L7 15M13 15H17',
+request:'M3 7H7M11 7H21M3 17H13M17 17H21M7 4H11V10H7ZM13 14H17V20H13Z',
+TX:'M12 20V4M5 11L12 4L19 11',RX:'M12 4V20M5 13L12 20L19 13',
+spin:'M21 12A9 9 0 1 1 12 3'
+}
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" class="'+(k==='spin'?'spin':'glyph')+'"><path d="'+paths[k]+'"/></svg>'
+document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i))
+document.body.style.setProperty('--arrow','url("data:image/svg+xml,'+encodeURIComponent(icon('down').replace('<svg','<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" stroke="#5e5e68" stroke-width="2"'))+'")')
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const tag=(msg,kind='',i='')=>'<span class="tag '+kind+'">'+(i?icon(i):'')+esc(msg)+'</span>'
+const functions=['读线圈','读离散输入','读保持寄存器','读输入寄存器','写单个线圈','写单个保持寄存器']
+function create(mode='TCP',n=0){
+ return {mode,rawMode:true,raw:'',ip:'',port:'502',unit:'1',serial:'',speed:'9600',bits:'8',parity:'无',stop:'1',station:'1',fn:'3',addr:'0',qty:'2',coil:'',value:'',online:false,busy:false,opening:false,rows:[],tid:0,scroll:0,follow:true}
+}
+const native=window.chrome.webview
+let ports=[]
+const sessions=[create(),create('RTU')]
+let s=sessions[0]
+const tcp=a=>a.mode==='TCP'
+const endpoint=a=>tcp(a)?(a.ip?a.ip+':'+(a.port||'—'):'TCP 主站'):a.serial||'选择串口'
+const unit=a=>Number(tcp(a)?a.unit:a.station)
+const pad=x=>String(x).padStart(2,'0')
+const hex=bytes=>bytes.map(v=>v.toString(16).toUpperCase().padStart(2,'0')).join(' ')
+const word=n=>[n>>8,n&255]
+function frame(a,pdu){
+ const body=[unit(a),...pdu]
+ if(tcp(a))return hex([...word(a.tid),0,0,...word(body.length),...body])
+ let crc=65535
+ for(const b of body){
+  crc^=b
+  for(let i=0;i<8;i++)crc=(crc&1)?(crc>>1)^0xa001:crc>>1
+ }
+ return hex([...body,crc&255,crc>>8])
+}
+function packet(a){
+ const f=+a.fn,v=f===5?(+a.coil?65280:0):f===6?+a.value:+a.qty
+ return frame(a,[f,...word(+a.addr),...word(v)])
+}
+const stamp=(ms=Date.now())=>{const d=new Date(ms);return [d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':')+'.'+String(d.getMilliseconds()).padStart(3,'0')}
+function row({time,type,bytes,note}){
+ return '<div class="row mono"><time>'+time+'</time><span class="direction '+(type==='TX'?'tx':'')+'">'+(paths[type]?'<span title="'+type+'" aria-label="'+type+'">'+icon(type)+'</span>':type)+'</span><div class="bytes">'+bytes+(note?'<div class="bad">'+esc(note)+'</div>':'')+'</div></div>'
+}
+function nav(){
+ $('crumb').innerHTML=icon(s.mode.toLowerCase())+'<b>'+s.mode+' 主站</b>'+icon('next')+'<span class="target">'+esc(endpoint(s))+'</span>'
+ $('tabs').innerHTML=sessions.map((a,i)=>{
+  const name=endpoint(a),label=name.length>18?name.slice(0,8)+'…'+name.slice(-8):name
+  const status=a.online?(tcp(a)?'已连接':'串口已打开'):(tcp(a)?'未连接':'串口未打开')
+  return '<button role="tab" aria-selected="'+(a===s)+'" tabindex="'+(a===s?0:-1)+'" class="session '+(a===s?'active':'')+'" data-tab="'+i+'" title="'+a.mode+'，'+esc(name)+'，'+status+'">'+icon(a.mode.toLowerCase())+'<span>'+esc(label)+'</span><i class="dot '+(a.online?'online':'')+'" aria-label="'+status+'"></i></button>'
+ }).join('')
+}
+function field(k,title,w,opts,locked){
+ let attr=' id="'+k+'" '+(locked?'disabled':'')
+ let el=opts?'<select'+attr+'>'+opts.map(o=>{
+  let [v,t]=Array.isArray(o)?o:[o,o]
+  return '<option value="'+v+'" '+(s[k]==v?'selected':'')+'>'+t+'</option>'
+ }).join('')+'</select>':'<input autocomplete="off" maxlength="15" '+attr+' value="'+esc(s[k])+'">'
+ return '<label style="--w:'+w+'px">'+title+el+'</label>'
+}
+function link(){
+ const lock=s.online||s.opening
+ const status=s.opening&&s.online?'正在断开':s.opening?(tcp(s)?'连接中':'正在打开'):s.online?(tcp(s)?'已连接':'串口已打开'):(tcp(s)?'未连接':'串口未打开')
+ const fields=tcp(s)?[['ip','设备 IP',140],['port','端口',78]]:
+ [['serial','串口',86,[['','请选择'],...new Set([...ports,...(s.serial?[s.serial]:[])])]],['speed','波特率',98,[4800,9600,19200,38400,57600,115200]],['bits','数据位',66,[7,8]],['parity','校验位',76,['无','奇','偶']],['stop','停止位',68,[1,2]]]
+ $('linkCard').innerHTML='<div class="bar"><h2>'+icon('plug')+'连接</h2>'+tag(status,s.online?'ok':'',s.online?'ok':s.opening?'clock':'off')+'</div><div class="fields"><div class="segment">'+['TCP','RTU'].map(m=>'<button data-mode="'+m+'" class="'+(s.mode===m?'chosen':'')+'" '+(lock?'disabled':'')+'>'+m+' 主站</button>').join('')+'</div>'+fields.map(([k,t,w,o])=>field(k,t,w,o,lock)).join('')+'<button id="connect" class="action '+(s.online?'':'primary')+'" '+(s.busy||s.opening?'disabled':'')+'>'+icon(s.online?'off':'plug')+(s.online?(tcp(s)?'断开':'关闭串口'):(tcp(s)?'连接':'打开串口'))+'</button></div><div class="bad" id="linkError" role="alert">'+esc(s.linkError||'')+'</div>'
+ $('linkError').hidden=!s.linkError
+ glyph('connect',s.online?(tcp(s)?'断开':'关闭串口'):(tcp(s)?'连接':'打开串口'),s.online?'off':'plug')
+}
+function parseRaw(value){
+ if(value.length>524288)return {error:'输入过长，请缩短报文'}
+ const parts=value.trim().split(/\s+/)
+ if(!value.trim())return {error:'请输入十六进制报文'}
+ if(parts.some(x=>!/^[0-9a-f]+$/i.test(x)))return {error:'只允许十六进制字符 0–9、A–F 和空白'}
+ if(parts.some(x=>x.length%2))return {error:'每个字节需要两位十六进制字符'}
+ if(parts.join('').length>131072)return {error:'单次最多发送 65536 字节'}
+ const bytes=parts.join('').match(/../g)
+ return {text:bytes.join(' ').toUpperCase(),length:bytes.length}
+}
+function glyph(id,title,name){
+ const el=$(id)
+ el.setAttribute('aria-label',title);el.title=title;el.innerHTML=icon(name)
+}
+for(const evt of ['pointerover','focusin'])document.addEventListener(evt,e=>{
+ const el=e.target.closest('[title]'),tip=$('tip')
+ if(!el||!el.title){tip.hidden=true;return}
+ tip.textContent=el.title;tip.hidden=false
+ const rect=el.getBoundingClientRect()
+ tip.style.left=Math.max(4,Math.min(rect.left,innerWidth-tip.offsetWidth-8))+'px'
+ tip.style.top=(rect.bottom+tip.offsetHeight+6>innerHeight?rect.top-tip.offsetHeight-4:rect.bottom+4)+'px'
+})
+for(const evt of ['focusout','pointerout','click'])document.addEventListener(evt,()=>$('tip').hidden=true)
+function summary(){
+ if(s.rawMode||+s.fn<5)glyph('send',!s.online?'请先连接':s.busy?'等待回复':'发送',s.busy?'clock':'send')
+ if(s.rawMode){
+  const parsed=parseRaw(s.raw)
+  $('summary').textContent=parsed.error?'':parsed.length+' 字节'
+  return
+ }
+ const write=+s.fn>=5
+ $('summary').innerHTML=write?tag((tcp(s)?'单元标识 ':'站号 ')+unit(s)+'，地址 '+(s.addr||'—')+'，写入 '+(s.fn==='5'?({'1':'开','0':'关'}[s.coil]||'—'):s.value||'—'),'warn','write'):s.online?'':'<span class="note">连接设备后可发送请求</span>'
+}
+function request(){
+ const modes='<div class="segment">'+['原始报文','辅助组帧'].map((name,i)=>'<button title="'+(i?'根据字段生成标准报文':'原始报文按字节发送，不追加报文头、CRC 或换行')+'" data-editor="'+i+'" aria-pressed="'+(s.rawMode===!i)+'" class="'+(s.rawMode===!i?'chosen':'')+'" '+(s.busy?'disabled':'')+'>'+name+'</button>').join('')+'</div>'
+ if(s.rawMode){
+  $('request').innerHTML='<div class="bar">'+modes+'<span class="note" id="summary"></span></div><div class="fields"><label>HEX<textarea class="mono" spellcheck="false" id="raw" rows="2" placeholder="粘贴连续或空格分隔的十六进制字节" '+(s.busy?'disabled':'')+'></textarea></label><button id="send" class="primary action" '+(!s.online||s.busy||s.opening?'disabled':'')+'>'+icon('send')+(s.busy?'等待回复':'发送')+'</button></div><div class="bad" id="reqError" role="alert" hidden></div>'
+  $('raw').value=s.raw
+  summary();return
+ }
+ const write=+s.fn>=5
+ const cols=[tcp(s)?['unit','单元标识',80]:['station','站号',70],['fn','功能码',210,functions.map((f,i)=>[i+1,pad(i+1)+' '+f])],['addr',(write?'地址':'起始地址')+'（从 0 开始）',152],write?(s.fn==='5'?['coil','线圈状态',104,[['','请选择'],['1','开'],['0','关']]]:['value','寄存器值',104]):['qty','数量',104]]
+ $('request').innerHTML='<div class="bar">'+modes+'<div id="summary"></div></div><div class="fields">'+cols.map(([k,t,w,o])=>field(k,t,w,o,s.busy)).join('')+'<button id="send" class="primary action" '+(!s.online||s.busy||s.opening?'disabled':'')+'>'+icon(write?'write':'send')+(s.busy?'等待回复':write?'写入':'发送')+'</button></div><div id="reqError" class="bad" role="alert" hidden></div>'
+ summary()
+}
+function counts(){
+ $('result').innerHTML=s.result||''
+ $('count').innerHTML='<span>共 '+s.rows.length+' 条记录</span>'+['TX','RX'].map(t=>'<span>'+t+'　'+s.rows.filter(r=>r.type===t).length+'</span>').join('')+'<span style="margin-left:auto">HEX</span>'
+}
+const records=$('records')
+function draw(){
+ nav();link();request();counts()
+ records.innerHTML=s.rows.map(row).join('')
+ records.scrollTop=s.follow?records.scrollHeight:s.scroll
+ $('jump').hidden=!s.unread
+}
+function change(a){
+ s.scroll=records.scrollTop;s=a;draw()
+}
+function append(a,type,bytes='',note=''){
+ const item={time:stamp(),type,bytes,note}
+ a.rows.push(item)
+ if(a.rows.length>2000){a.rows.shift();if(a===s)records.firstElementChild?.remove()}
+ if(a!==s){if(!a.follow)a.unread=true;return}
+ if(a.rows.length===1)records.innerHTML=''
+ const selected=!getSelection().isCollapsed&&records.contains(getSelection().anchorNode)
+ records.insertAdjacentHTML('beforeend',row(item))
+ if(a.follow&&!selected)records.scrollTop=records.scrollHeight
+ else{a.follow=false;a.unread=true;$('jump').hidden=false}
+ counts()
+}
+records.onscroll=()=>{
+ s.follow=records.scrollHeight-records.scrollTop-records.clientHeight<3
+ if(s.follow){s.unread=false;$('jump').hidden=true}
+}
+$('jump').onclick=()=>{records.scrollTop=records.scrollHeight;s.follow=true;s.unread=false;$('jump').hidden=true}
+$('add').onclick=()=>{let a=create('TCP',sessions.length);sessions.push(a);change(a);$('tabs').lastElementChild.scrollIntoView({block:'nearest'});$('ip').focus()}
+$('tabs').onclick=e=>{let b=e.target.closest('button');if(b){change(sessions[b.dataset.tab]);$('tabs').querySelector('.active').focus()}}
+$('tabs').onkeydown=e=>{
+ if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();change(sessions[(sessions.indexOf(s)+(e.key==='ArrowDown'?1:-1)+sessions.length)%sessions.length]);$('tabs').querySelector('.active').focus()}
+}
+$('motion').onchange=e=>document.documentElement.dataset.motion=e.target.value
+document.querySelector('main').oninput=e=>{
+ const el=e.target
+ if(!el.matches('input,select,textarea'))return
+ s[el.id]=el.value
+ el.removeAttribute('aria-invalid')
+ if(el.closest('#linkCard')){s.linkError='';$('linkError').hidden=true;nav()}
+ else $('reqError').hidden=true
+ summary()
+}
+$('request').onchange=e=>{if(e.target.id==='fn'){s.fn=e.target.value;request();$('fn').focus()}}
+function valid(k,min,max){return /^\d+$/.test(s[k])&&+s[k]>=min&&+s[k]<=max}
+function fail(k,msg){
+ const box=$(k).closest('#linkCard')?$('linkError'):$('reqError')
+ box.hidden=false;box.textContent=msg;$(k).setAttribute('aria-invalid','true');$(k).focus()
+}
+function connect(){
+ const a=s
+ if(a.busy||a.opening)return
+ if(a.online){a.opening=true;link();request();native.postMessage({op:'close',id:sessions.indexOf(a)});return}
+ if(tcp(a)){
+  if(a.ip.split('.').length!==4||a.ip.split('.').some(v=>!/^\d{1,3}$/.test(v)||+v>255))return fail('ip','请输入有效的 IPv4 地址')
+  if(!valid('port',1,65535))return fail('port','端口范围为 1 至 65535')
+ }
+ if(!tcp(a)&&!a.serial)return fail('serial','请选择串口')
+ a.opening=true;a.linkError='';link()
+ native.postMessage({op:'open',id:sessions.indexOf(a),mode:a.mode,ip:a.ip,port:tcp(a)?Number(a.port):0,serial:a.serial,speed:+a.speed,bits:+a.bits,parity:a.parity,stop:+a.stop})
+}
+function send(){
+ const a=s,raw=a.rawMode?parseRaw(a.raw):null
+ const f=+a.fn
+ if(!a.online||a.busy||a.opening)return
+ if(raw?.error)return fail('raw',raw.error)
+ if(!raw){
+ if(tcp(a)&&!valid('unit',0,255))return fail('unit','单元标识范围为 0 至 255')
+ if(!tcp(a)&&!valid('station',1,247))return fail('station','站号范围为 1 至 247')
+ if(!valid('addr',0,65535))return fail('addr','请输入 0 至 65535 的整数地址')
+ const limit=Math.min(f<3?2000:125,65536-Number(a.addr))
+ if(f<5&&!valid('qty',1,limit))return fail('qty','当前地址可读取的数量为 1 至 '+limit)
+ if(f===5&&!a.coil)return fail('coil','请选择开或关')
+ if(f===6&&!valid('value',0,65535))return fail('value','请输入 0 至 65535 的整数值')
+ }
+ a.busy=true;a.tid=(a.tid+1)&65535;a.result=tag('发送中','info','clock')
+ const bytes=raw?raw.text:packet(a)
+ link();request();counts()
+ native.postMessage({op:'send',id:sessions.indexOf(a),hex:bytes})
+}
+native.addEventListener('message',({data:{id,kind,value,ports:list}})=>{
+ if(kind==='ports'){
+  ports=list.filter(x=>/^COM\d+$/.test(x))
+  if(!tcp(s)&&!s.online&&!s.opening&&!$('linkCard').contains(document.activeElement))link()
+  return
+ }
+ const a=sessions[id]
+ if(!a)return
+ if(kind==='opened'){
+  a.opening=false;a.online=true;a.result=''
+ }else if(kind==='closed'){
+  a.opening=false;a.busy=false;a.online=false;a.linkError=value;a.result=''
+  if(value)append(a,value.startsWith('发送失败')?'发送失败':'断开','',value)
+ }else if(kind==='TX'){
+  a.busy=true;a.result=tag('等待回复','info','clock');append(a,'TX',value)
+ }else if(kind==='RX'){
+  const b=value.split(' ').map(x=>parseInt(x,16)),offset=tcp(a)?7:1
+  const exception=b.length===(tcp(a)?9:5)&&(b[offset]&128)&&
+    (tcp(a)?b[2]===0&&b[3]===0&&b[4]===0&&b[5]===3:frame({...a,station:b[0]},b.slice(1,3))===value)
+  const note=exception?'设备异常，异常码 '+hex([b[offset+1]]):''
+  a.busy=false;a.result=note?tag('设备异常','error','error'):tag('收到回复','ok','ok')
+  append(a,'RX',value,note)
+ }else if(kind==='timeout'||kind==='failed'){
+  a.busy=false;a.result=tag(value||'超时','warn','clock')
+  append(a,kind==='timeout'?'超时':'失败','',value)
+ }
+ if(a!==s){nav();return}
+ if(kind==='opened'||kind==='closed'){draw();return}
+ if(kind!=='TX'&&$('send').disabled){link();request()}
+ counts()
+})
+$('linkCard').onclick=e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.dataset.mode){s.mode=b.dataset.mode;s.linkError='';draw();native.postMessage({op:'ports'});$('linkCard').querySelector('.chosen').focus()}
+ else if(b.id==='connect')connect()
+}
+$('request').onclick=e=>{const editor=e.target.closest('[data-editor]');if(editor&&!s.busy){s.rawMode=editor.dataset.editor==='0';request();$(s.rawMode?'raw':tcp(s)?'unit':'station').focus()}else if(e.target.closest('#send'))send()}
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('button')&&e.repeat&&['Enter',' '].includes(e.key))e.preventDefault()
+ if(e.target.dataset.mode&&['ArrowLeft','ArrowRight'].includes(e.key))$('linkCard').querySelector('.segment button:not(.chosen)').click()
+})
+draw()
+native.postMessage({op:'ports'})
+window.addEventListener('focus',()=>native.postMessage({op:'ports'}))
+</script>
+</html>
