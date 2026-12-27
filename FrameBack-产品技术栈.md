@@ -2,15 +2,15 @@
 
 <img src="./Agent/Codex/FrameBack/FrameBack-lockup.svg" alt="FrameBack" width="204" height="48">
 
-**V0.1.0　｜　2026 年 12 月 28 日　｜　MVP 技术选型建议稿**
+**V0.1.0　｜　2026 年 12 月 28 日　｜　MVP 技术栈**
 
-建议采用 **C# 和 .NET 10 负责通讯，WebView2 承载 Vue 3 界面，Inno Setup 制作 Windows 安装包**。这样可以沿用现有 HTML 原型的样式、图标和动效，同时由桌面程序直接管理 TCP 连接和本机串口。
+FrameBack 使用 **C# 和 .NET 10 负责通讯，WebView2 承载 Vue 3 界面，Inno Setup 制作 Windows 安装包**。界面沿用 HTML 原型的样式、图标和动效，桌面程序直接管理 TCP 连接和本机串口。
 
-功能范围以 [MVP 产品设计](./FrameBack-MVP产品设计.md) 为准。视觉、用语和动效以 [DESIGN.md](./DESIGN.md) 为准。[界面原型](./Agent/Codex/FrameBack.html) 用于交互对照。本文描述拟采用的实现方案，真实通讯需单独验收。
+功能范围以 [MVP 产品设计](./FrameBack-MVP产品设计.md) 为准。视觉、用语和动效以 [DESIGN.md](./DESIGN.md) 为准。[界面原型](./Agent/Codex/FrameBack.html) 用于交互对照。工程结构、构建命令及通讯验证见 [开发与验证说明](./Agent/Codex/app/README.md)。
 
 ## 1. 技术选型
 
-| 模块 | 推荐技术 | 职责 |
+| 模块 | 技术 | 职责 |
 |---|---|---|
 | Windows 桌面窗口 | C#、.NET 10、WinForms | 管理窗口、应用生命周期和退出时的资源释放 |
 | 界面容器 | Microsoft Edge WebView2 | 加载随安装包发布的本地页面，传递界面命令和通讯事件 |
@@ -60,10 +60,10 @@ Vue 保存当前草稿，C# 协议库统一处理参数与完整 HEX 的双向�
 
 ## 4. 安装与发布
 
-首版建议先交付 Windows x64 安装包。免安装便携版留待后续评估，不纳入首版验收。
+首版交付 Windows x64 安装包。免安装便携版留待后续评估，不纳入首版验收。
 
 1. Vite 构建本地页面，字体、图标和脚本随应用发布。WebView2 只允许受信任的本地页面调用通讯命令，桌面端校验消息来源、类型和参数。
-2. .NET 自包含发布携带应用所需的 .NET 运行时。WebView2 Runtime 单独检查，建议随包提供 Evergreen 独立安装程序，便于无外网的现场电脑补装。
+2. .NET 自包含发布携带应用所需的 .NET 运行时。安装程序单独检查 WebView2 Runtime。缺少运行时时，调用随包提供的 Evergreen 独立安装程序并复查安装结果。
 3. Inno Setup 安装应用并创建卸载入口。发布前在干净系统验证安装、首次启动和卸载。USB 转串口设备需先由 Windows 正确识别。
 
 ## 5. 验证与交付
