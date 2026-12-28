@@ -48,7 +48,7 @@ motion:
 
 适用于 [FrameBack V0.2.0](./FrameBack-MVP产品设计.md)。通讯会话把目标、收发原文和输入草稿放在同一屏。终端会话显示本机进程的工作目录、命令和输出。
 
-视觉和动效以 [FrameBack-Lab.html](./Agent/Codex/FrameBack-Lab.html) 为准，设计提交为 `56d10c3`。沿用 WorkPack 浅色界面，尺寸使用逻辑像素。正式版将原型右上角的标记换成 Windows 窗口按钮，删除侧栏的场景选择，空出的高度归会话列表。
+视觉和动效以 [FrameBack-Lab.html](./Agent/Codex/FrameBack-Lab.html) 为准，设计提交为 `56d10c3`。沿用 WorkPack 浅色界面，尺寸使用逻辑像素。普通窗口顶部只保留 1 个物理像素的边线，最大化时贴合工作区，还原后内容尺寸不变。正式版将原型右上角的标记换成 Windows 窗口按钮，删除侧栏的场景选择，空出的高度归会话列表。
 
 ## 界面文案
 
