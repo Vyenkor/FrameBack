@@ -3,7 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { once } from 'node:events'
 import { PNG } from 'pngjs'
-import { create, desktop, evidence, layouts, listen, prototype, root, settle } from './support.mjs'
+import { compactReference, create, desktop, evidence, layouts, listen, prototype, root, settle } from './support.mjs'
 
 const reference = await fs.readFile(prototype, 'utf8')
 const css = await fs.readFile(path.join(root, 'web/src/prototype.css'), 'utf8')
@@ -15,7 +15,7 @@ const selectors = ['#metrics','#streamTools','.transaction','.regCard','.wire','
   '.foldBtn', '#resultFilter', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
   '.editorBody', '.rawField', '#request textarea', '#tool textarea', '.previewLine', '#summary', '#send', '#motion', 'dialog[open]', '#setup[open] button',
   '#setup[open] input', '#setup[open] select', '#grid', '#head .th', '#head [data-filter]', '[data-col]', '#compare',
-  '#resetCols', '#clearFilter', '#choose', '#viewDiff', '#records .direction', '#filterBox', '#query',
+  '#clearFilter', '#choose', '#viewDiff', '#records .direction', '#filterBox', '#query',
   '#timerStatus', '.lastState', '#request .tools', '.tools button', '#notice', '#notice button',
   '#toolName', '#toolBody', '#toolBody .fields', '#toolBody .pane', '#tool button', '#tool input', '#tool label',
   '#matrix', '#matrix th', '#matrix td', '#matrix td span', '#terminal', '#prompt', '#command', '#console', '#console b']
@@ -133,6 +133,7 @@ async function scenario(width, height, scale) {
   try {
     referenceWindow = await desktop(width, height, scale, {reference:true,compare:true})
     const ref = referenceWindow.page
+    await compactReference(ref)
     const device = await p.evaluate(() => [innerWidth,innerHeight,devicePixelRatio])
     console.log('WebView2 actual viewport', device)
     assert.deepEqual(device, [width, height, scale])
@@ -264,7 +265,8 @@ async function scenario(width, height, scale) {
     await click('[data-round="1"]')
     await both(view=>view.locator('[data-col="3"]').press('ArrowLeft'))
     await check('round-width')
-    await click('#resetCols')
+    assert.equal(await p.locator('#resetCols').count(),0)
+    await both(view=>view.locator('[data-col="3"]').dblclick())
     await both(view=>view.selectOption('#funcFilter','3'))
     await both(view=>view.selectOption('#resultFilter','正常'))
     await fill('#findPacket','000C')
@@ -301,7 +303,8 @@ async function scenario(width, height, scale) {
       await view.locator('[data-col="1"]').press('ArrowLeft')
     })
     await check('columns')
-    await click('#resetCols')
+    assert.equal(await p.locator('#resetCols').count(),0)
+    for(const i of [0,1]) await both(view=>view.locator('[data-col="'+i+'"]').dblclick())
     await click('#compare')
     await click('[data-pick="0"]')
     await check('choose')

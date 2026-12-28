@@ -92,10 +92,10 @@ async function run() {
     assert.equal(await css(q,'borderTopWidth'), q === '#linkCard' ? '0px' : '1px')
   }
   assert.equal((await box('#rail')).y,8)
-  assert.equal((await box('main')).y,52)
+  assert.equal((await box('main')).y,44)
   for (const selector of ['header','.lockup','#toggleRail','#sessionTabs [aria-selected=true]']) {
     const b = await box(selector)
-    assert.equal(b.y+b.height/2,26,selector)
+    assert.equal(b.y+b.height/2,22,selector)
   }
   for (const selector of ['header','#rail']) {
     assert.equal(await css(selector,'borderWidth'),'0px')
