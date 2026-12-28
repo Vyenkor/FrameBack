@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { once } from 'node:events'
-import { create, desktop, evidence, listen, prototype, settle } from './support.mjs'
+import { compactReference, create, desktop, evidence, listen, prototype, settle } from './support.mjs'
 
 const app = await desktop()
 const browser = await chromium.launch({ channel:'msedge', headless:true })
@@ -56,6 +56,7 @@ async function button(page,selector='#add') {
 }
 try {
   await ref.goto(pathToFileURL(prototype).href)
+  await compactReference(ref)
   const [launch, expected] = await Promise.all([p,ref].map(async page => {
     await page.emulateMedia({reducedMotion:'no-preference'})
     return button(page,'[data-launch="TCP"]')

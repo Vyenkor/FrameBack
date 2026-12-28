@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import type { LinkEvent } from './bridge'
 import { parseHex } from './conversion'
 import type { Session } from './model'
-import { getColumnWidths, getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resetColumnWidths, resolveColumnWidths, setColumnWidth } from './messageTable'
+import { getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
 import Icon from './Icon.vue'
 
@@ -150,8 +150,6 @@ function copySelection(event: ClipboardEvent) {
 
 const gridWidth=ref(0)
 const actualWidths=computed(()=>raw.value?resolveColumnWidths():roundLayout(gridWidth.value))
-const customized=ref(getColumnWidths().some(w=>w!==null))
-const modified=computed(()=>raw.value?customized.value:roundWidths.some(w=>w!==null))
 const headers=computed(()=>raw.value?['时间','方向','十六进制原文']:['#','时间','功能','参数','结果','耗时',''])
 function refreshWidths() {
   const el=grid.value
@@ -167,7 +165,6 @@ function refreshWidths() {
 function adjust(i:number,w:number) {
   if(raw.value) {
     setColumnWidth(i===0?0:1,w)
-    customized.value=true
   }else changeRoundWidth(i,w,actualWidths.value)
   refreshWidths()
 }
@@ -179,15 +176,10 @@ function beginResize(e:PointerEvent,i:number) {
   el.onpointermove=event=>{if(el.hasPointerCapture(event.pointerId))adjust(i,w+event.clientX-x)}
   el.onlostpointercapture=()=>{el.onpointermove=null}
 }
-function resetWidths(i?:number) {
-  if(raw.value) {
-    if(i==null)resetColumnWidths()
-    else resetColumnWidth(i===0?0:1)
-    customized.value=getColumnWidths().some(w=>w!==null)
-  } else if(i==null) roundWidths.fill(null)
+function resetWidth(i:number) {
+  if(raw.value) resetColumnWidth(i===0?0:1)
   else roundWidths[i]=null
   refreshWidths()
-  if(grid.value && i==null)grid.value.scrollLeft=0
 }
 watch(raw,()=>nextTick(refreshWidths))
 
@@ -349,7 +341,6 @@ onBeforeUnmount(() => {
       <select id="resultFilter" v-model="state.outcome" aria-label="结果"><option value="">全部结果</option><option v-for="v in ['正常','异常','超时','失败','等待','回显','接收']" :key="v">{{ v }}</option></select>
       <select id="direction" v-model="state.filters[1]" :hidden="!raw" aria-label="方向"><option value="">方向</option><option value="TX">发送</option><option value="RX">接收</option><option>超时</option><option>发送失败</option></select>
       <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters">清除筛选</button>
-      <button id="resetCols" class="lite" :hidden="!modified" @click="resetWidths()">恢复列宽</button>
       <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
       <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
       <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
@@ -365,7 +356,7 @@ onBeforeUnmount(() => {
             :data-col="i" :aria-label="'调整'+(label==='#'?'序号':label)+'列宽'" :aria-valuemin="raw?[102,76][i]:minimum[i]"
             :aria-valuemax="!raw&&i===4?actualWidths[4]+actualWidths[5]-68:!raw&&i===3?actualWidths[3]+actualWidths[4]-72:1200"
             :aria-valuenow="actualWidths[i]" data-tip="拖动调整，双击还原"
-            @pointerdown="beginResize($event,i)" @dblclick="resetWidths(i)" @keydown.home.prevent="resetWidths(i)"
+            @pointerdown="beginResize($event,i)" @dblclick="resetWidth(i)" @keydown.home.prevent="resetWidth(i)"
             @keydown.left.prevent="adjust(i,actualWidths[i]-10)" @keydown.right.prevent="adjust(i,actualWidths[i]+10)" />
         </component>
       </div>

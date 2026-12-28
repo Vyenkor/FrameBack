@@ -139,3 +139,15 @@ export async function capture(page, name) {
   await settle(page)
   return page.screenshot({ path: path.join(evidence, name + '.png') })
 }
+
+// Apply the two approved changes to the historical Graphite preview only.
+export async function compactReference(page) {
+  await page.addStyleTag({content:`
+    @media(min-width:641px){
+      body{grid-template-rows:44px minmax(0,1fr)}
+      aside{margin-top:-36px}
+      aside,.compact aside{padding-top:44px}
+    }
+    #resetCols{display:none!important}
+  `})
+}

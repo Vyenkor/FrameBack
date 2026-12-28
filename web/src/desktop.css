@@ -52,3 +52,10 @@ header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
 body{user-select:none}
 input,textarea,#console,#preview,#matrix,.wire code,.regCard,.bad,#records .row[data-row]{user-select:text}
 #records button,select{user-select:none}
+
+/* Keep the sidebar origin at 8px as the caption height changes. */
+@media(min-width:641px){
+  body{--caption-height:44px;grid-template-rows:var(--caption-height) minmax(0,1fr)}
+  aside{margin-top:calc(8px - var(--caption-height))}
+  aside,.compact aside{padding-top:var(--caption-height)}
+}

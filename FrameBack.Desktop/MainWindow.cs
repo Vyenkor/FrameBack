@@ -55,7 +55,7 @@ public class MainWindow : Form
         base.OnLoad(e);
     }
 
-    // Keep the OS sizing border, system menu and maximize bounds. The 52 px
+    // Keep the OS sizing border, system menu and maximize bounds. The 44 px
     // WebView caption supplies drag regions and the three window commands.
     protected override CreateParams CreateParams
     {
