@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'SerialPeer'">
+    <BaseIntermediateOutputPath>obj/SerialPeer/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'SerialPeer.Tests'">
+    <BaseIntermediateOutputPath>obj/SerialPeer.Tests/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

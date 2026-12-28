@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 102 24">
+<title>回帧 FrameBack</title>
+<defs>
+  <linearGradient id="fold" x2="1" y2="1">
+    <stop stop-color="#707174"/><stop offset="1" stop-color="#343538"/>
+  </linearGradient>
+  <linearGradient id="send" x2="0.7" y2="1">
+    <stop stop-color="#b4b5b8"/><stop offset="1" stop-color="#747579"/>
+  </linearGradient>
+  <linearGradient id="reply" x2="0.4" y2="1">
+    <stop stop-color="#17181a"/><stop offset="1" stop-color="#45464a"/>
+  </linearGradient>
+</defs>
+<path fill="url(#fold)" d="M2 6 12 1V6.5L2 11.5Z M22 18 12 23V17.5L22 12.5Z"/>
+<path fill="url(#send)" d="M12 1 18 4V1.5L23 11H12L15.5 8.25 12 6.5Z"/>
+<path fill="url(#reply)" d="M12 23 6 20V22.5L1 13H12L8.5 15.75 12 17.5Z"/>
+<text x="26" y="17.25" font-family="Segoe UI, sans-serif" font-size="15" font-weight="700" letter-spacing="-.65" fill="#17181a">Frame<tspan fill="#55565a">Back</tspan></text></svg>

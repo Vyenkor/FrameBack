@@ -1,0 +1,10 @@
+<Project>
+  <!-- WebView2 ships a WPF reference alongside WinForms. Remove it before
+       resolving assemblies so the application has no WPF dependency. -->
+  <Target Name="UseWinFormsWebViewOnly" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(UseWindowsForms)' == 'true' and '$(UseWPF)' != 'true'">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+</Project>

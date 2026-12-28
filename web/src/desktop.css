@@ -1,0 +1,57 @@
+/* The unchanged prototype stylesheet owns card geometry, typography, icons and motion. */
+#app{display:contents}
+header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
+.brand button,header button,#sessionTabs,.windowButtons{-webkit-app-region:no-drag;app-region:no-drag}
+/* Align the close button with the right edge of the workspace. */
+.windowButtons{display:flex;flex:none;width:80px;justify-content:flex-end;margin-left:auto;gap:0}
+.windowButtons button{font:10px/1 "Segoe MDL2 Assets";flex:none;width:28px;height:32px;background:none;border:0;padding:0}
+.windowButtons button:hover{background:#dedee1}
+.windowButtons .exit:hover{background:#c42b1c;color:white}
+.windowButtons button:focus-visible{outline-offset:-4px}
+#context{position:fixed;z-index:6;background:white;padding:4px;border:1px solid #eaeaed;border-radius:10px;box-shadow:0 6px 24px #2222251c}
+#context button{background:transparent;border:0}
+#context button:hover{background:#e9e9ed}
+#setupError:empty{margin:0}
+#send.write:has(svg){position:relative}
+#send.write:has(svg)::before{content:'写入';visibility:hidden}
+#send.write svg{position:absolute}
+#result .tag{white-space:normal}
+.connectionStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#connect[aria-busy=true]{cursor:wait}
+#request .editorBody #parameters label{min-width:0}
+#records:focus-visible{outline-offset:-3px}
+#linkError,#setupError{overflow-wrap:anywhere}
+@media(max-width:640px){
+  .brand{position:relative}
+}
+@media(prefers-reduced-motion:reduce){
+  body.expanding .settings,body.expanding .session span{animation:none}
+}
+
+/* Keep the icons near their final centers even on the first frame of collapse. */
+@media(min-width:641px){
+  .compact #options{align-self:flex-start;margin-left:8px}
+  .compact .session{justify-content:flex-start}
+  .compact .session>svg{margin-left:min(15px,calc(50% - 9px))}
+  @media(prefers-reduced-motion:no-preference){
+    html:not([data-motion=off],[data-motion=reduce]) .session>svg{transition:margin-left 200ms var(--ease)}
+    html:not([data-motion=off],[data-motion=reduce]) #options,
+    html:not([data-motion=off],[data-motion=reduce]) .session{
+      transition:background 120ms var(--ease),transform 80ms var(--ease),
+        margin-left 200ms var(--ease),padding-left 200ms var(--ease)
+    }
+  }
+}
+/* The minimum width includes the time, direction and byte columns. */
+.recordBlock{min-width:calc(var(--time) + var(--dir) + 214px)}
+.comparing .recordBlock{min-width:calc(var(--time) + var(--dir) + 250px)}
+.recordBlock:not(:only-child){
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto calc(var(--rows) * 40px);
+}
+
+/* Retain cached row layouts when folded. The grid occupies no space and
+   its descendants are excluded from rendering and keyboard navigation. */
+#logPanel.folded>#grid{
+  display:block;flex:none;height:0;overflow:hidden;content-visibility:hidden;
+}

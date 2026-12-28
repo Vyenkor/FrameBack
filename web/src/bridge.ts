@@ -1,0 +1,51 @@
+export type Status = '' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
+export interface LinkEvent {
+  type: 'tx' | 'rx' | 'timeout' | 'failed' | 'closed'
+  time: string
+  hex: string
+  note: string
+  status: Status
+}
+interface Response {
+  type: 'result'
+  id: number
+  session: string
+  error: string | null
+  data: unknown
+}
+export type TerminalEvent = { type: 'output' | 'done' | 'exit', text: string, cwd: string }
+type Notice = Response | { type: 'window', maximized: boolean } |
+  { type: 'terminal', session: string, data: TerminalEvent } |
+  { type: 'event', session: string, generation: number, data: LinkEvent }
+interface NativePort {
+  addEventListener(name: 'message', callback: (e: MessageEvent<Notice>) => void): void
+  postMessage(message: object): void
+}
+declare global {
+  interface Window { chrome?: { webview?: NativePort } }
+}
+
+export type Action = 'create' | 'ports' | 'closeSession' | 'open' | 'disconnect' | 'preview' |
+  'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir'
+export type Call = <T = void>(action: Action, session?: string, args?: object) => Promise<T>
+
+export function connectBridge(port: NativePort, receive: (notice: Exclude<Notice, Response>) => void): Call {
+  let nextId = 0
+  const pending = new Map<number, (reply: Response) => void>()
+  port.addEventListener('message', ({ data }) => {
+    if (data.type !== 'result') return receive(data)
+    const resolve = pending.get(data.id)
+    pending.delete(data.id)
+    resolve?.(data)
+  })
+  return <T>(action: Action, session = '', args: object = {}) => new Promise<T>((resolve, reject) => {
+    const id = ++nextId
+    pending.set(id, reply => {
+      if (session !== reply.session) reject(new Error('会话已变更'))
+      else if (reply.error) reject(new Error(reply.error))
+      else resolve(reply.data as T)
+    })
+    try { port.postMessage({ ...args, id, action, session }) }
+    catch (error) { pending.delete(id); reject(error) }
+  })
+}

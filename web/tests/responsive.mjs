@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { create, desktop, evidence, settle } from './support.mjs'
+
+const results = []
+// Minimum size, both sides of the compact breakpoint, and the two narrower
+// desktop gutters. The data grid has its own deliberate horizontal scroll.
+for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720]]) {
+  const host = await desktop(w,h,1)
+  const p = host.page
+  const measure = async state => {
+    await settle(p)
+    const view = await p.evaluate(()=>{
+      const roots = [document.documentElement,...document.querySelectorAll(
+        'header,aside,main,#startPage,#request,#linkCard,#parameters,.composer,.logbar,dialog[open]')]
+      const controls = [...document.querySelectorAll('button:not(:disabled),input,textarea')]
+      return {
+        width:innerWidth,height:innerHeight,
+        overflow:roots.filter(e=>e.scrollWidth-e.clientWidth>1).map(e=>e.id || e.className || e.tagName),
+        clipped:controls.filter(e=>e.getClientRects().length>0 && e.getBoundingClientRect().right>innerWidth+1)
+          .map(e=>e.id || e.className)
+      }
+    })
+    assert.deepEqual(view,{width:w,height:h,overflow:[],clipped:[]},state+' at '+w)
+    const header = await p.locator('header').boundingBox()
+    const main = await p.locator('main').boundingBox()
+    const exit = await p.locator('.windowButtons .exit').boundingBox()
+    assert.equal(header.x,main.x)
+    assert.equal(header.width,main.width)
+    assert.ok(exit.x+exit.width <= main.x+main.width)
+    results.push({state,...view})
+  }
+  try {
+    await measure('start')
+    await create(p)
+    await measure('raw')
+    await p.fill('#raw','00 AA 04')
+    await p.click('[data-editor="1"]')
+    await measure('assisted')
+    await p.click('#toggleRail')
+    await measure('compact')
+    await p.click('#timer')
+    await measure('timer')
+    await p.keyboard.press('Escape')
+    await p.click('[data-editor="0"]')
+    assert.equal(await p.inputValue('#raw'),'00 AA 04')
+  } finally { await host.close() }
+}
+await fs.writeFile(path.join(evidence,'responsive.json'),JSON.stringify(results,null,2))
+console.log('Desktop minimum and breakpoints passed:',results.length)

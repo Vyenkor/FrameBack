@@ -1,6 +1,10 @@
-# <img src="Agent/Codex/FrameBack/FrameBack.png" width="40" alt=""> FrameBack
+# <img src="assets/FrameBack.png" width="40" alt=""> FrameBack
 
 FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在同一个窗口里连接 Modbus TCP 和 Modbus RTU 设备，收发原始报文，切换到 PowerShell 或 CMD 检查本机网络和串口。
+
+[下载 FrameBack 0.2.1（Windows x64，39.4 MB）](https://github.com/Vyenkor/FrameBack/releases/download/v0.2.1/FrameBack-0.2.1-x64-Setup.exe)　[SHA-256 校验文件](https://github.com/Vyenkor/FrameBack/releases/download/v0.2.1/FrameBack-0.2.1-x64-Setup.exe.sha256)　[更新说明](https://github.com/Vyenkor/FrameBack/releases/tag/v0.2.1)
+
+![FrameBack 连接本机 TCP 对端并读取保持寄存器](assets/frameback-tcp.png)
 
 ## 读取两个保持寄存器
 
@@ -30,12 +34,18 @@ FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在
 | 排查数据变化 | 按时间、方向和报文内容组合筛选，选取两条报文，按字节偏移查看差异。双击历史报文可回填到发送区。 |
 | 切换设备和终端 | 用 `Ctrl+T` 新建标签页，`Ctrl+W` 关闭当前标签页。连接和终端进程仍会保留，右键侧栏选择「关闭会话」可释放资源。 |
 
+## 安装与发布
+
+在 Windows x64 上运行 `FrameBack-0.2.1-x64-Setup.exe`。标准包内含 .NET 10，已安装 WebView2 的电脑可直接使用。缺少 WebView2 时需要联网。安装包未签名。无网现场可按[打包说明](DEVELOPMENT.md)提前构建完整离线包。
+
+正式工程从根目录的 `FrameBack.slnx` 打开。前端在 `web`，图标在 `assets`，安装脚本在 `installer`。安装包和 SHA-256 校验文件输出到 `release`。构建缓存和测试输出在 `artifacts`。
+
 ## 从源码启动
 
 开发环境使用 Windows x64、PowerShell 7、.NET 10 SDK、Node.js 24、npm、Edge 和 WebView2 Runtime。在仓库根目录打开 PowerShell，依次执行以下命令。
 
 ```powershell
-Set-Location Agent/Codex/app/web
+Set-Location web
 npm ci
 npm run build
 Set-Location ..
@@ -44,9 +54,9 @@ dotnet run --project FrameBack.Desktop
 
 ## 验证与文档
 
-0.2.0 已通过本机 TCP 对端收发测试。RTU 实机收发仍待接入串口对端验证，详见[串口验收步骤](Agent/Codex/app/acceptance/serial/验收步骤.md)。
+0.2.1 已通过本机 TCP 对端收发测试。RTU 实机收发仍待接入串口对端验证，详见[串口验收步骤](acceptance/serial/验收步骤.md)。
 
-- [操作说明、测试与打包](Agent/Codex/app/README.md)
+- [操作说明、测试与打包](DEVELOPMENT.md)
 - [MVP 产品设计](FrameBack-MVP产品设计.md)
 - [产品技术栈](FrameBack-产品技术栈.md)
 - [界面设计规范](DESIGN.md)

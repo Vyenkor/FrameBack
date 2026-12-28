@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="10.0.0" />
+    <ProjectReference Include="../FrameBack.Protocol/FrameBack.Protocol.csproj" />
+    <InternalsVisibleTo Include="FrameBack.Transport.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,277 @@
+using System.Text.Json;
+using FrameBack.Transport;
+
+namespace FrameBack.Bridge;
+
+/// <summary>One instance per WebView, one independent link and preview per session.</summary>
+public sealed class DesktopBridge(Action<string> post, Action<string> window,
+    Func<string, Task<string?>>? browseDirectory = null) : IAsyncDisposable
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Session> _sessions = [];
+    private readonly Dictionary<string, TerminalSession> _terminals = [];
+    private long _lastId;
+    private bool _disposed;
+
+    // post only enqueues on the UI thread. Never wait on WebView from a link callback.
+    public async Task DispatchAsync(string source, string json)
+    {
+        if (!Origin.Trusted(source)) return;
+        Command? command;
+        try { command = Message.Read(json); }
+        catch (JsonException) { return; }
+        if (command is null) return;
+
+        try
+        {
+            Task pending;
+            lock (_gate)
+            {
+                if (_disposed || command.Id <= _lastId || command.Id > 9007199254740991) return;
+                _lastId = command.Id;
+                pending = Start(command);
+            }
+            await pending.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException
+            or UnauthorizedAccessException or OperationCanceledException or TimeoutException)
+        {
+            var reason = ex switch
+            {
+                OperationCanceledException => "操作已取消",
+                UnauthorizedAccessException => "请检查串口访问权限",
+                ObjectDisposedException => "连接已关闭",
+                _ => ex.Message
+            };
+            lock (_gate) Reply(command, error: reason);
+        }
+    }
+
+    private Task Start(Command cmd)
+    {
+        switch (cmd.Action)
+        {
+            case "defaultDir":
+                Reply(cmd, TerminalSession.DefaultDirectory);
+                return Task.CompletedTask;
+            case "browseDir":
+                return BrowseAsync(cmd);
+            case "ports":
+                Reply(cmd, Link.GetPorts());
+                return Task.CompletedTask;
+            case "minimize" or "maximize" or "close":
+                Reply(cmd);
+                window(cmd.Action);
+                return Task.CompletedTask;
+        }
+
+        if (cmd.Session.Length is 0 or > 64 || !cmd.Session.All(char.IsAsciiLetterOrDigit))
+            throw new ArgumentException("会话标识无效");
+        if (cmd.Action == "create")
+        {
+            if (_sessions.ContainsKey(cmd.Session) || _terminals.ContainsKey(cmd.Session))
+                throw new ArgumentException("会话已存在");
+            if (cmd.Protocol is "PowerShell" or "CMD")
+            {
+                var shell = new TerminalSession(cmd.Protocol, cmd.Text);
+                _terminals.Add(cmd.Session, shell);
+                return StartTerminalAsync(cmd, shell);
+            }
+            if (cmd.Protocol is not ("TCP" or "RTU")) throw new ArgumentException("请选择会话类型");
+            _sessions.Add(cmd.Session, new(cmd.Protocol));
+            Reply(cmd);
+            return Task.CompletedTask;
+        }
+        if (_terminals.TryGetValue(cmd.Session, out var terminal))
+        {
+            switch (cmd.Action)
+            {
+                case "command": return CommandAsync(cmd, terminal);
+                case "closeSession":
+                    _terminals.Remove(cmd.Session);
+                    return StopTerminalAsync(cmd, terminal);
+                case "interrupt": return StopTerminalAsync(cmd, terminal);
+                default: throw new ArgumentException("操作无效");
+            }
+        }
+        if (!_sessions.TryGetValue(cmd.Session, out var session)) throw new ArgumentException("会话已关闭");
+
+        var current = session.Connection;
+        switch (cmd.Action)
+        {
+            case "open":
+                if (current is not null) throw new InvalidOperationException("请先关闭当前连接");
+                if (cmd.Endpoint is null || cmd.Endpoint.Protocol != session.Protocol)
+                    throw new ArgumentException("连接参数与会话协议不一致");
+                session.Connection = new(cmd.Id);
+                return OpenAsync(cmd, session, session.Connection);
+            case "closeSession":
+                _sessions.Remove(cmd.Session);
+                goto case "disconnect";
+            case "disconnect":
+                if (cmd.Action == "disconnect" && current?.Generation != cmd.Generation)
+                    throw new InvalidOperationException("连接已变更");
+                session.Connection = null;
+                return DisconnectAsync(cmd, current);
+            case "preview":
+                if (current?.Waiting == true) throw new InvalidOperationException("等待回复");
+                Reply(cmd, session.Edit(cmd));
+                return Task.CompletedTask;
+            case "send":
+                if (current?.Link is null || current.Generation != cmd.Generation)
+                    throw new InvalidOperationException(session.Protocol == "TCP" ? "请先连接" : "请先打开串口");
+                if (current.Waiting) throw new InvalidOperationException("等待回复");
+                var request = session.TakeRequest(cmd);
+                current.Waiting = true;
+                return SendAsync(cmd, current, request);
+            default:
+                throw new ArgumentException("操作无效");
+        }
+    }
+
+    private void Reply(Command cmd, object? data = null, string? error = null)
+    {
+        if (!_disposed) post(Message.Response(cmd, data, error));
+    }
+
+    private async Task BrowseAsync(Command cmd)
+    {
+        if (browseDirectory is null) throw new InvalidOperationException("无法选择文件夹");
+        var initial = TerminalSession.ResolveDirectory(cmd.Text, fallback: true);
+        var selected = await browseDirectory(initial).ConfigureAwait(false);
+        lock (_gate) Reply(cmd, selected);
+    }
+
+    private async Task StartTerminalAsync(Command cmd, TerminalSession shell)
+    {
+        try
+        {
+            var directory = await shell.StartAsync(data =>
+            {
+                lock (_gate)
+                    if (!_disposed && _terminals.GetValueOrDefault(cmd.Session) == shell)
+                        post(Message.Terminal(cmd.Session, data));
+            }).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (_terminals.GetValueOrDefault(cmd.Session) != shell)
+                    throw new OperationCanceledException();
+                Reply(cmd, directory);
+            }
+        }
+        catch
+        {
+            lock (_gate)
+                if (_terminals.GetValueOrDefault(cmd.Session) == shell) _terminals.Remove(cmd.Session);
+            await shell.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task CommandAsync(Command cmd, TerminalSession shell)
+    {
+        await shell.SubmitAsync(cmd.Text).ConfigureAwait(false);
+        lock (_gate) Reply(cmd);
+    }
+
+    private async Task StopTerminalAsync(Command cmd, TerminalSession shell)
+    {
+        await shell.DisposeAsync().ConfigureAwait(false);
+        lock (_gate) Reply(cmd);
+    }
+
+    private async Task OpenAsync(Command cmd, Session session, Connection connection)
+    {
+        var token = connection.Stop.Token;
+        Link opened;
+        try
+        {
+            opened = await Link.OpenAsync(cmd.Endpoint!, data =>
+            {
+                lock (_gate)
+                {
+                    if (_disposed || session.Connection != connection) return;
+                    // An unsolicited packet or FIN can race with ConnectAsync's continuation.
+                    if (connection.Link is null) connection.Early.Add(data);
+                    else Publish(cmd.Session, session, connection, data);
+                }
+            }, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (session.Connection == connection)
+                {
+                    session.Connection = null;
+                    connection.Stop.Dispose();
+                }
+            }
+            throw;
+        }
+
+        lock (_gate)
+        {
+            if (!_disposed && session.Connection == connection)
+            {
+                connection.Link = opened;
+                Reply(cmd, connection.Generation);
+                foreach (var data in connection.Early) Publish(cmd.Session, session, connection, data);
+                connection.Early.Clear();
+                return;
+            }
+        }
+        await opened.DisposeAsync().ConfigureAwait(false);
+        lock (_gate) Reply(cmd, error: "操作已取消");
+    }
+
+    private void Publish(string id, Session session, Connection connection, LinkEvent data)
+    {
+        if (data.Status.Length != 0) connection.Waiting = false;
+        post(Message.Event(id, connection.Generation, data));
+        if (data.Type == "closed")
+        {
+            session.Connection = null;
+            _ = connection.DisposeAsync();
+        }
+    }
+
+    private async Task SendAsync(Command cmd, Connection connection, (byte[] Bytes, bool Write, bool CrcSelected) request)
+    {
+        try
+        {
+            await connection.Link!.SendAsync(request.Bytes, request.Write, connection.Stop.Token,
+                request.CrcSelected).ConfigureAwait(false);
+            lock (_gate) Reply(cmd);
+        }
+        catch
+        {
+            lock (_gate) connection.Waiting = false;
+            throw;
+        }
+    }
+
+    private async Task DisconnectAsync(Command cmd, Connection? connection)
+    {
+        if (connection is not null) await connection.DisposeAsync().ConfigureAwait(false);
+        lock (_gate) Reply(cmd);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Connection[] connections;
+        TerminalSession[] terminals;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            connections = _sessions.Values.Select(s => s.Connection).OfType<Connection>().ToArray();
+            foreach (var session in _sessions.Values) session.Connection = null;
+            _sessions.Clear();
+            terminals = _terminals.Values.ToArray();
+            _terminals.Clear();
+        }
+        await Task.WhenAll(connections.Select(c => c.DisposeAsync().AsTask())
+            .Concat(terminals.Select(t => t.DisposeAsync().AsTask()))).ConfigureAwait(false);
+    }
+}

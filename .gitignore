@@ -1,0 +1,14 @@
+/Agent/
+/AGENTS.md
+/artifacts/
+/release/
+**/bin/
+**/obj/
+**/TestResults/
+**/node_modules/
+web/dist/
+web/coverage/
+.vs/
+**/.vite/
+*.user
+*.tsbuildinfo

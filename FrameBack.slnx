@@ -1,0 +1,16 @@
+<Solution>
+  <Project Path="FrameBack.Desktop/FrameBack.Desktop.csproj" />
+  <Project Path="FrameBack.Bridge/FrameBack.Bridge.csproj" />
+  <Project Path="FrameBack.Transport/FrameBack.Transport.csproj" />
+  <Project Path="FrameBack.Protocol/FrameBack.Protocol.csproj" />
+  <Folder Name="/Tests/">
+    <Project Path="FrameBack.Bridge.Tests/FrameBack.Bridge.Tests.csproj" />
+    <Project Path="FrameBack.Transport.Tests/FrameBack.Transport.Tests.csproj" />
+    <Project Path="FrameBack.Protocol.Tests/FrameBack.Protocol.Tests.csproj" />
+    <Project Path="FrameBack.UiHarness/FrameBack.UiHarness.csproj" />
+  </Folder>
+  <Folder Name="/Acceptance/">
+    <Project Path="acceptance/serial/SerialPeer.csproj" />
+    <Project Path="acceptance/serial/SerialPeer.Tests.csproj" />
+  </Folder>
+</Solution>
