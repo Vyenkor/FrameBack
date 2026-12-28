@@ -1,19 +1,21 @@
+import { code, fnName, locationText, type Round } from './transactions'
+import { reactive } from 'vue'
 import type { LinkEvent } from './bridge'
 import type { Session } from './model'
 
 export type MessageFilters = [time: string, direction: string, hex: string]
 export type ByteDiff = { offsets: number[], length: number }
-export type MessageTableState = { filters: MessageFilters, comparing: boolean, picked: number[] }
+export type MessageTableState = { raw:boolean, search:string, fc:string, outcome:string, filters: MessageFilters, comparing: boolean, picked: number[] }
 
-const widths: [number | null, number | null] = [null, null]
+const widths: [number | null, number | null] = reactive([null, null])
 const sessionStates = new WeakMap<Session, MessageTableState>()
 const minimums = [102, 76] as const
-const defaultMinimums = [104, 80] as const
+
 
 export function getMessageTableState(session: Session): MessageTableState {
   let state = sessionStates.get(session)
   if (!state) {
-    state = { filters: ['', '', ''], comparing: false, picked: [] }
+    state = { raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] }
     sessionStates.set(session, state)
   }
   return state
@@ -25,6 +27,12 @@ export function matchesMessage(row: LinkEvent, filters: MessageFilters): boolean
     direction === '超时' ? 'timeout' : direction === '发送失败' ? 'failed' : direction.toLowerCase()
   return row.time.includes(time) && (!direction || row.type === eventType) &&
     (!hex || (` ${row.hex} `).includes(` ${hex} `))
+}
+
+export function matchesRound(state:MessageTableState,t:Round,row:LinkEvent) {
+  if (state.outcome && state.outcome!==t.state || state.fc && String(t.fn)!==state.fc || !matchesMessage(row,state.filters)) return false
+  const term=state.search.trim().toLowerCase()
+  return !term || [row.hex,row.hex.replaceAll(' ',''),row.time,t.state,t.fn==null?'原始报文':code(t.fn)+' '+fnName(t.fn),locationText(t),'#'+t.id].join(' ').toLowerCase().includes(term)
 }
 
 export function filterMessages(rows: LinkEvent[], filters: MessageFilters): Array<{ row: LinkEvent, index: number }> {
@@ -55,10 +63,8 @@ export function resetColumnWidths(): void {
   widths[1] = null
 }
 
-export function resolveColumnWidths(containerWidth: number, comparing: boolean): [number, number] {
-  const available = containerWidth - 34 - (comparing ? 36 : 0)
-  const base = Math.min(200, Math.floor((available - 330) / 2))
-  return widths.map((width, index) => width ?? Math.max(defaultMinimums[index], base)) as [number, number]
+export function resolveColumnWidths(): [number, number] {
+  return [widths[0] ?? 120, widths[1] ?? 84]
 }
 
 export function diffByteOffsets(aHex: string, bHex: string): ByteDiff {

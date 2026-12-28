@@ -12,12 +12,12 @@ const device = (id: string) => newSession(id, 'TCP', parameters())
 const shell = () => newTerminal('t', 'PowerShell', 'D:\\新项目\\测试', 1)
 const command = (async () => undefined) as Call
 
-describe('confirmed Lab reference', () => {
+describe('confirmed Graphite reference', () => {
   it('keeps baud rate in the profile but only shows protocol in device history', () => {
     expect(historyDetail({mode:'RTU',serial:'COM3',speed:'115200',bits:'8',parity:'无',stop:'1'})).toBe('RTU')
     expect(historyDetail({mode:'TCP',ip:'127.0.0.1',port:'502'})).toBe('TCP')
   })
-  const reference = '../Agent/Codex/FrameBack-Lab.html'
+  const reference = '../Agent/Codex/FrameBack-Graphite.html'
   const lab = fs.existsSync(reference) ? fs.readFileSync(reference, 'utf8') : ''
   it.skipIf(!lab)('keeps the confirmed stylesheet and only strips preview selectors and its comment', () => {
     const sheet = lab.match(/<style>([\s\S]*?)<\/style>/)![1].trim().split(/\r?\n/)
@@ -30,6 +30,12 @@ describe('confirmed Lab reference', () => {
       if (name !== 'lab') expect(paths[name as keyof typeof paths], name).toBe(d)
     }
     expect('lab' in paths).toBe(false)
+    const facets = JSON.parse(lab.match(/const facets=(.*)/)![1])
+    const icon = fs.readFileSync('src/Icon.vue', 'utf8')
+    for (const [name, shape] of Object.entries(facets)) {
+      expect(icon).toContain("name === '" + name + "'")
+      expect(icon).toContain(shape)
+    }
   })
 })
 

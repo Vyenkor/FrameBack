@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { activeForm, canSend, functions, sendTip, type Session, type Controller, type FrameFields } from './model'
-import { flash, focusId, hideHint } from './ui'
+import { focusId, hideHint } from './ui'
 import FoldButton from './FoldButton.vue'
 import PanelGrip from './PanelGrip.vue'
 import Icon from './Icon.vue'
@@ -80,17 +80,9 @@ onBeforeUnmount(hideNotice)
 const form = computed(() => activeForm(s))
 const id = computed(() => s.assisted ? 'frame' : 'raw')
 const write = computed(() => s.assisted && s.write)
-const action = computed(() => write.value ? '写入' : '发送')
 const count = computed(() => s.preview ? s.preview.length + ' 字节' +
   (!s.assisted && s.autoCRC ? '　CRC ' + s.preview.hex.slice(-5) : '') :
   !s.assisted && !s.raw.trim() ? '0 字节' : '')
-const target = computed(() => {
-  const f = s.preview?.fields
-  if (!write.value || !f) return ''
-  const value = f.fn === '5' ? (f.coil === '1' ? '开' : '关') : f.value
-  return (s.protocol === 'TCP' ? '单元标识 ' + f.unit : '站号 ' + f.station) +
-    '，地址 ' + f.addr + '，写入 ' + value
-})
 type Key = Exclude<keyof FrameFields, 'tid'>
 type Field = [Key, string, number, [string, string][]?]
 const fields = computed<Field[]>(() => {
@@ -101,7 +93,7 @@ const fields = computed<Field[]>(() => {
   return [
     s.protocol === 'TCP' ? ['unit', '单元标识', 80] : ['station', '站号', 70],
     ['fn', '功能码', 166, codes],
-    ['addr', (s.write ? '地址' : '起始地址') + '（从 0 开始）', 152],
+    ['addr', s.write ? '地址' : '起始地址', 152],
     !s.write ? ['qty', '数量', 104] : form.value.fn === '5'
       ? ['coil', '线圈状态', 104, [['', '请选择'], ['1', '开'], ['0', '关']]]
       : ['value', '寄存器值', 104],
@@ -110,7 +102,7 @@ const fields = computed<Field[]>(() => {
 function saveSelection() {
   const el = text.value
   if (!el) return
-  const pos = s.assisted ? s.frameSelection : s.rawSelection
+  const pos = s.rawSelection
   pos.start = el.selectionStart
   pos.end = el.selectionEnd
   pos.scroll = el.scrollTop
@@ -118,38 +110,81 @@ function saveSelection() {
 function restoreSelection() {
   const el = text.value
   if (!el) return
-  const pos = s.assisted ? s.frameSelection : s.rawSelection
+  const pos = s.rawSelection
   el.setSelectionRange(pos.start, pos.end)
   el.scrollTop = pos.scroll
 }
 onMounted(restoreSelection)
 onBeforeUnmount(saveSelection)
-async function editor(assisted: boolean, keyboard = false) {
-  s.folded.request = false
-  if (pending.value || s.assisted === assisted) return
+const mode = computed(() => !s.assisted ? 2 : s.write ? 1 : 0)
+const changed = ref<number[]>([])
+// Keep unchanged byte runs in one text node so the font shapes them as in the reference.
+const Preview = () => {
+  const nodes: (string | ReturnType<typeof h>)[] = []
+  let text = ''
+  s.frame.split(' ').forEach((byte,i)=>{
+    if (i) text += ' '
+    if (changed.value.includes(i)) {
+      if (text) nodes.push(text)
+      nodes.push(h('mark',byte))
+      text = ''
+    } else text += byte
+  })
+  if (text) nodes.push(text)
+  return h('code', { id:'preview' },nodes)
+}
+let previous: string[] = []
+let field: Key | undefined
+watch(() => s.frame, hex => {
+  if (!hex) return
+  const offsets = {unit:[0],station:[0],fn:[1],qty:[4,5],value:[4,5],coil:[4,5],addr:[2,3]}
+  const bytes = hex.split(' '), tcp = s.protocol === 'TCP'
+  changed.value = bytes.flatMap((byte, i) =>
+    (field && offsets[field].includes(i - (tcp ? 6 : 0))) ||
+      ((!tcp || i >= 2) && previous[i] && previous[i] !== byte) ? [i] : [])
+  previous = bytes
+  field = undefined
+})
+async function editor(index: number) {
+  if (pending.value) return
   hideNotice()
   saveSelection()
-  s.assisted = assisted
-  void props.controller.validateDraft(s)
-  await flash('[data-editor].chosen')
-  restoreSelection()
-  if (keyboard) document.querySelector<HTMLButtonElement>('[data-editor].chosen')?.focus()
-  else focusId(assisted ? (s.protocol === 'TCP' ? 'unit' : 'station') : 'raw')
-}
-async function operation(writing: boolean, keyboard = false) {
   s.folded.request = false
-  if (pending.value || s.write === writing) return
-  hideNotice()
-  s.write = writing
+  previous = []
+  field = undefined
+  changed.value = []
+  s.assisted = index !== 2
+  if (s.assisted) s.write = index === 1
   s.editingHex = false
   void props.controller.validateDraft(s)
-  await flash('[data-op].chosen')
-  if (keyboard) document.querySelector<HTMLButtonElement>('[data-op].chosen')?.focus()
-  else focusId('fn')
+  await nextTick()
+  restoreSelection()
+  focusId(s.assisted ? (s.protocol === 'TCP' ? 'unit' : 'station') : 'raw')
 }
+async function copyFrame() {
+  try { await navigator.clipboard.writeText(s.frame); notify('已复制') }
+  catch {
+    const el = document.getElementById('preview')
+    if (el) { getSelection()?.selectAllChildren(el); notify('请按 Ctrl+C 复制') }
+  }
+}
+function shortcuts(e: KeyboardEvent) {
+  if (!e.ctrlKey || document.querySelector('dialog[open]')) return
+  if (e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    const input = document.querySelector<HTMLInputElement>('#findPacket')
+    input?.focus(); input?.select()
+  } else if (e.key === 'Enter') {
+    e.preventDefault()
+    if (!e.repeat && !s.folded.request && !(e.target as Element).closest('#linkCard,#settings,#streamTools,#filterBox')) send()
+  }
+}
+onMounted(() => document.addEventListener('keydown', shortcuts))
+onBeforeUnmount(() => document.removeEventListener('keydown', shortcuts))
 function editField(key: Key, event: Event) {
   if (pending.value) return
   hideNotice()
+  field = key
   form.value[key] = (event.target as HTMLInputElement).value
   s.editingHex = false
   void props.controller.validateDraft(s)
@@ -180,21 +215,12 @@ function send() {
 <template>
   <section :class="{ folded: s.folded.request }" id="request" :style="{ '--raw-height': s.height + 'px' }">
     <PanelGrip id="grip" v-model="s.height" aria-label="调整输入区高度" :aria-controls="id"
-      :min="40" :max="360" :initial="56" :reverse="!s.folded.logPanel" />
+      :min="56" :max="360" :initial="64" reverse />
     <div class="bar">
       <FoldButton :disabled="scheduled" v-model="s.folded.request" name="发送区" />
-      <div class="segment" @keydown.left.right.prevent="editor(!s.assisted, true)">
-        <button v-for="(name, i) of ['原始报文', '辅助组帧']" :key="name" :data-editor="i"
-          :data-tip="i ? undefined : '编辑十六进制报文'"
-          :aria-pressed="s.assisted === !!i" :class="{ chosen: s.assisted === !!i }"
-          :disabled="pending" @click="editor(!!i)">{{ name }}</button>
-      </div>
-      <div id="operations">
-        <div v-if="s.assisted" class="segment" @keydown.left.right.prevent="operation(!s.write, true)">
-          <button v-for="(name, i) of ['读取', '写入']" :key="name" :data-op="i"
-            :aria-pressed="s.write === !!i" :class="{ chosen: s.write === !!i }"
-            :disabled="pending" @click="operation(!!i)">{{ name }}</button>
-        </div>
+      <div class="segment" @keydown.left.prevent="editor((mode+2)%3)" @keydown.right.prevent="editor((mode+1)%3)">
+        <button v-for="(name,i) in ['读取','写入','原始十六进制']" :key="name" :data-mode="i"
+          :aria-pressed="mode === i" :class="{chosen: mode === i}" :disabled="pending" @click="editor(i)">{{ name }}</button>
       </div>
       <div class="tools">
         <button id="convert" class="lite" aria-label="转换" data-tip="转换" :disabled="scheduled" @click="tools('convert')">
@@ -211,7 +237,11 @@ function send() {
       </div>
     </div>
     <div class="editorBody">
-      <div v-if="s.assisted" id="parameters" class="fields">
+      <div class="sendLine" :class="{ reused: reuseFlash }" @animationend.self="reuseFlash = false">
+      <label v-if="!s.assisted" class="rawField">报文<textarea ref="text" id="raw" class="mono" spellcheck="false" aria-label="原始十六进制"
+        aria-describedby="reqError" :aria-invalid="s.invalid === id || undefined" placeholder="输入十六进制报文"
+        :disabled="pending" :value="s.raw" @input="editText" @blur="saveSelection" /></label>
+      <div v-else id="parameters" class="fields">
         <label v-for="[key, title, width, list] in fields" :key="key" :style="{ '--w': width + 'px' }">{{ title }}
           <select v-if="list" :id="key" :disabled="pending" :value="form[key]"
             :aria-invalid="s.invalid === key || undefined" @change="editField(key, $event)">
@@ -221,20 +251,20 @@ function send() {
             :aria-invalid="s.invalid === key || undefined" @input="editField(key, $event)">
         </label>
       </div>
-      <div class="composer" :class="{ reused: reuseFlash }" @animationend.self="reuseFlash = false">
-        <textarea ref="text" class="mono" spellcheck="false" :aria-label="s.assisted ? '辅助组帧报文' : '原始报文'"
-          aria-describedby="reqError" :id="id" :aria-invalid="s.invalid === id || undefined"
-          rows="2" placeholder="01 03 00 00 00 02 C4 0B" :disabled="pending" :value="s.assisted ? s.frame : s.raw"
-          @input="editText" @blur="saveSelection" />
-        <div class="format">
-          <label :for="id">HEX</label><span id="summary">{{ count }}</span>
-          <span id="writeNote"><span v-if="target" class="tag warn"><Icon name="write" />{{ target }}</span></span>
-          <span class="bad" id="reqError" role="alert" :hidden="!s.error">{{ s.error }}</span>
-          <button id="send" :aria-label="action" :data-tip="sendTip(s)" class="primary action" :class="{ write }"
-            :disabled="scheduled" :aria-disabled="!canSend(s) || undefined" @click="send">
-            <Icon v-if="s.busy" name="clock" /><template v-else-if="write">写入</template><Icon v-else name="send" />
-          </button>
-        </div>
+      <button id="send" aria-label="发送" aria-keyshortcuts="Control+Enter" :data-tip="sendTip(s)" class="primary action" :class="{ write }"
+          :disabled="scheduled" :aria-disabled="!canSend(s) || undefined" @click="send">
+          <template v-if="s.busy"><Icon name="clock" />等待回复</template>
+          <template v-else><Icon name="send" />发送<kbd>Ctrl+Enter</kbd></template>
+        </button>
+      </div>
+      <div class="previewLine"><span>HEX</span>
+        <template v-if="s.assisted">
+          <input hidden readonly id="frame" :value="s.frame">
+          <Preview />
+          <button class="lite" id="copyFrame" :disabled="!s.frame" @click="copyFrame">复制</button>
+        </template>
+        <span id="summary">{{ count }}</span>
+        <span class="bad" id="reqError" role="alert" :hidden="!s.error || s.invalid==='coil' || (!s.assisted && !s.raw.trim())">{{ s.error }}</span>
       </div>
     </div>
   </section>

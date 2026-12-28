@@ -30,11 +30,11 @@ try {
     $reports = Join-Path $output 'tests'
     New-Item -ItemType Directory -Force -Path $reports | Out-Null
     $resultPath = Join-Path $output 'test-summary.json'
-    $withLab = Test-Path -LiteralPath 'Agent\Codex\FrameBack-Lab.html'
+    $withLab = Test-Path -LiteralPath 'Agent\Codex\FrameBack-Graphite.html'
     $result = [ordered]@{
         status = 'Running'
         startedAt = (Get-Date).ToString('O')
-        prototypeSha256 = if ($withLab) { (Get-FileHash -LiteralPath 'Agent\Codex\FrameBack-Lab.html' -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null }
+        prototypeSha256 = if ($withLab) { (Get-FileHash -LiteralPath 'Agent\Codex\FrameBack-Graphite.html' -Algorithm SHA256).Hash.ToLowerInvariant() } else { $null }
         dotnet = [ordered]@{}
         node = [ordered]@{}
         frontend = 0
@@ -42,11 +42,11 @@ try {
         installCycle = $false
         physicalRtu = 'Pending'
         bootstrapWithoutRuntime = 'Pending'
-        designRevision = '59e7205'
+        designRevision = '806fa0d'
     }
     if ((Test-Path -LiteralPath '.git') -and (Get-Command git.exe -ErrorAction SilentlyContinue)) {
         $result['sourceRevision'] = (git.exe rev-parse HEAD)
-        $result['sourceModified'] = [bool]@(git.exe status --porcelain -- . 'Agent\Codex\FrameBack-Lab.html' 'assets' 'Agent\Codex\tests').Count
+        $result['sourceModified'] = [bool]@(git.exe status --porcelain -- . 'Agent\Codex\FrameBack-Graphite.html' 'assets' 'Agent\Codex\tests').Count
     }
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $resultPath -Encoding utf8NoBOM
 
@@ -98,9 +98,9 @@ try {
     $result['folderPicker'] = 'Passed'
 
     $env:NODE_PATH = (Resolve-Path -LiteralPath 'web\node_modules').Path
-    foreach ($script in 'Agent\Codex\tests\brand.cjs','Agent\Codex\tests\prototype.cjs','Agent\Codex\tests\lab.cjs','web\tests\smoke.mjs','web\tests\native-window.mjs',
+    foreach ($script in 'Agent\Codex\tests\brand.cjs','Agent\Codex\tests\prototype.cjs','Agent\Codex\tests\graphite.cjs','web\tests\smoke.mjs','web\tests\native-window.mjs',
         'web\tests\desktop.mjs','web\tests\interactions.mjs','web\tests\dialog.mjs',
-        'web\tests\workspace.mjs','web\tests\tools.mjs','web\tests\responsive.mjs',
+        'web\tests\workspace.mjs','web\tests\transactions.mjs','web\tests\tools.mjs','web\tests\responsive.mjs',
         'web\tests\timer-1000.mjs','web\tests\motion-parity.mjs',
         'web\tests\parity.mjs','web\tests\report.mjs') {
         if (!$withLab -and $script -match '^(Agent|.*(motion-parity|parity|report)\.mjs$)') { continue }

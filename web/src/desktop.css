@@ -4,7 +4,8 @@ header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
 .brand button,header button,#sessionTabs,.windowButtons{-webkit-app-region:no-drag;app-region:no-drag}
 /* Align the close button with the right edge of the workspace. */
 .windowButtons{display:flex;flex:none;width:80px;justify-content:flex-end;margin-left:auto;gap:0}
-.windowButtons button{font:10px/1 "Segoe MDL2 Assets";flex:none;width:28px;height:32px;background:none;border:0;padding:0}
+/* Graphite applies --ui-font to all descendants, including caption glyphs. */
+.windowButtons button{--ui-font:"Segoe MDL2 Assets";font:10px/1 var(--ui-font);flex:none;width:28px;height:32px;background:none;border:0;padding:0}
 .windowButtons button:hover{background:#dedee1}
 .windowButtons .exit:hover{background:#c42b1c;color:white}
 .windowButtons button:focus-visible{outline-offset:-4px}
@@ -12,9 +13,6 @@ header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
 #context button{background:transparent;border:0}
 #context button:hover{background:#e9e9ed}
 #setupError:empty{margin:0}
-#send.write:has(svg){position:relative}
-#send.write:has(svg)::before{content:'写入';visibility:hidden}
-#send.write svg{position:absolute}
 #result .tag{white-space:normal}
 .connectionStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #connect[aria-busy=true]{cursor:wait}
@@ -50,8 +48,7 @@ header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
   contain-intrinsic-block-size:auto calc(var(--rows) * 40px);
 }
 
-/* Retain cached row layouts when folded. The grid occupies no space and
-   its descendants are excluded from rendering and keyboard navigation. */
-#logPanel.folded>#grid{
-  display:block;flex:none;height:0;overflow:hidden;content-visibility:hidden;
-}
+/* Leave text selection to editors and copyable troubleshooting data. */
+body{user-select:none}
+input,textarea,#console,#preview,#matrix,.wire code,.regCard,.bad,#records .row[data-row]{user-select:text}
+#records button,select{user-select:none}

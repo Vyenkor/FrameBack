@@ -165,6 +165,16 @@ onMounted(() => {
   document.addEventListener('pointerdown', closePopovers)
   document.addEventListener('focusin', closePopovers)
   document.addEventListener('keydown', e => {
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+      const target = e.target
+      if (!(target instanceof HTMLElement) || target.matches('input,textarea') || target.isContentEditable) return
+      e.preventDefault()
+      const selection = window.getSelection()
+      const selector = '#console,#preview,#matrix,.wire code,.regCard,.bad,#grid:not(.byRound) #records'
+      const area = target.closest(selector) || selection?.anchorNode?.parentElement?.closest(selector)
+      if (selection && area && !target.closest('button,select')) selection.selectAllChildren(area)
+      return
+    }
     if (document.querySelector('dialog[open]')) return
     if (e.key === 'Escape') {
       if (options.value) { options.value = false; focusId('options') }
@@ -242,7 +252,7 @@ onMounted(() => {
     <template v-else-if="device && controller">
       <ConnectionCard :s="device" :ports="ports" :controller="controller" @refresh="refreshCurrent" @connecting="workspace.history.record(device)" />
       <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)"
-        @reuse="request?.reuse($event)" @notice="request?.notify($event)" />
+        @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
       <RequestPanel ref="request" :s="device" :controller="controller" />
     </template>
     <TerminalPanel v-else-if="shell && controller" :s="shell" :call="controller.call" />

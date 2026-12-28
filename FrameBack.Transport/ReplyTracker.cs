@@ -80,8 +80,12 @@ internal sealed class ReplyTracker(bool tcp)
         count = 0;
     }
 
+    // Preserve the matched frame independently of read boundaries.
+    public string? MatchedHex { get; private set; }
+
     public (string Status, string Note) Receive(ReadOnlySpan<byte> bytes, long received)
     {
+        MatchedHex = null;
         var status = "";
         var notes = new List<string>();
         if (needsReconnect && current != null) notes.Add(Ambiguous);
@@ -164,6 +168,7 @@ internal sealed class ReplyTracker(bool tcp)
             }
             else if (match && !uncertain && !needsReconnect && (!unframed || expired.Count == 0))
             {
+                MatchedHex = BitConverter.ToString(data.ToArray()).Replace('-', ' ');
                 status = exception ? "exception" : "reply";
                 current = null;
             }

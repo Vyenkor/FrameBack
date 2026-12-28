@@ -49,7 +49,7 @@ footer p{margin:0;flex:1;min-width:270px}
 </head>
 <body>
 <main>
-<header><img src="../../assets/FrameBack-lockup.svg" alt="FrameBack"><h1>0.2.1 界面对照</h1><span id="total"></span></header>
+<header><img src="../../assets/FrameBack-lockup.svg" alt="FrameBack"><h1>0.3.0 界面对照</h1><span id="total"></span></header>
 <nav aria-label="截图选择">
 <label>状态<select id="mode"></select></label>
 <label>窗口<select id="size"></select></label>
@@ -69,7 +69,7 @@ footer p{margin:0;flex:1;min-width:270px}
 </div>
 </section>
 <footer>
-<p>原型取自 59e7205 的 FrameBack-Lab.html。斜线标出窗口按钮和原型的模拟选项。两侧使用相同的 WebView2 软件渲染设置、端口、时间及报文。动效另用正式版的软件合成设置核对。RTU 仅核对离线界面。</p>
+<p>原型取自 793ab03 的 FrameBack-Graphite.html。斜线标出窗口按钮和原型的模拟选项。两侧使用相同的 WebView2 软件渲染设置、端口、时间及报文。动效另用正式版的软件合成设置核对。RTU 仅核对离线界面。</p>
 <a href="parity.json">对照明细</a><a href="motion-reference.json">动效对照</a><a href="motion.json">动效记录</a><a href="tcp-peer-and-app.json">TCP 双端记录</a><a href="tools-tcp.json">报文工具</a><a href="workspace.json">多标签与终端</a><a href="responsive.json">小窗口</a><a href="timer-1000.json">连续 1000 次</a>
 </footer>
 <div class="examples"><b>软件截图</b><a href="home.png">首页</a><a href="tcp-actual.png">自定义报文</a><a href="tcp-write.png">写入</a><a href="tcp-exception.png">设备异常</a><a href="tcp-timeout.png">超时</a><a href="powershell-live.png">PowerShell</a><a href="cmd-live.png">CMD</a><a href="native-window.json">原生窗口尺寸</a></div>
@@ -79,8 +79,8 @@ footer p{margin:0;flex:1;min-width:270px}
 const $=id=>document.getElementById(id)
 const rows=JSON.parse($('data').textContent)
 const labels={start:'启动页',quick:'首页直达参数',recent:'历史会话','closed-tab':'关闭标签页','direction-filter':'筛选方向','byte-filter':'筛选报文内容',filtered:'组合筛选','empty-filter':'无匹配报文',columns:'调整列宽',choose:'选择报文',diff:'字节对比，仅差异','all-bytes':'字节对比，全部',reused:'回填和撤销',conversion:'数据转换','conversion-error':'转换输入错误',crc:'追加 CRC',timer:'定时发送','timer-error':'发送间隔错误','timer-running':'定时发送中','timer-completed':'发送结果统计',
-'create-powershell':'新建 PowerShell',powershell:'PowerShell 工作目录','powershell-history':'PowerShell 命令记录','create-cmd':'新建 CMD',cmd:'CMD 工作目录','cmd-history':'CMD 命令记录','recent-all':'四类历史会话',switched:'切换标签页',rail:'终端折叠侧边栏',connected:'TCP 接收回复',raw:'TCP 原始报文','create-tcp':'新建 TCP 会话','link-resized':'调整连接区高度','fold-link':'折叠连接区','fold-log':'折叠连接和报文区','fold-request':'全部折叠',resized:'调整输入区高度',waiting:'等待回复',keyboard:'发送按钮键盘焦点',assembly:'辅助组帧读取','bad-request':'请求长度错误','select-coil':'选择线圈状态',coil:'写单个线圈',write:'写单个保持寄存器',compact:'折叠侧边栏','create-rtu':'新建 RTU 会话',rtu:'RTU 原始报文','rtu-assembly':'RTU 辅助组帧','bad-crc':'校验值错误','rtu-write':'RTU 写入'}
-Object.assign(labels, {protocol:'选择会话类型','write-reply':'收到写入回复',exception:'设备异常',timeout:'写入超时'})
+'create-powershell':'新建 PowerShell',powershell:'PowerShell 工作目录','powershell-history':'PowerShell 命令记录','create-cmd':'新建 CMD',cmd:'CMD 工作目录','cmd-history':'CMD 命令记录','recent-all':'四类历史会话',switched:'切换标签页',rail:'终端折叠侧边栏',connected:'TCP 接收回复',raw:'TCP 原始报文','create-tcp':'新建 TCP 会话','link-resized':'调整连接区高度','fold-link':'折叠连接区','fold-log':'折叠连接和报文区','fold-request':'折叠发送区',resized:'调整输入区高度',waiting:'等待回复',keyboard:'发送按钮键盘焦点',assembly:'辅助组帧读取','bad-request':'读取数量错误','select-coil':'选择线圈状态',coil:'写单个线圈',write:'写单个保持寄存器',compact:'折叠侧边栏','create-rtu':'新建 RTU 会话',rtu:'RTU 原始报文','rtu-assembly':'RTU 辅助组帧','bad-crc':'校验值错误','rtu-write':'RTU 写入'}
+Object.assign(labels, {empty:'连接完成',editing:'编辑连接',registers:'无符号寄存器','format-i16':'有符号寄存器','format-bin':'二进制寄存器','format-float':'浮点寄存器','format-hex':'十六进制寄存器','round-width':'事务列宽','round-filter':'事务筛选',frames:'原始帧','bad-station':'站号错误',protocol:'选择会话类型','write-reply':'收到写入回复',exception:'设备异常',timeout:'写入超时'})
 const format=n=>n.toLocaleString('zh-CN')
 const options=(id,values)=>{for(const [value,name] of values)$(id).add(new Option(name,value))}
 options('mode',[...new Set(rows.map(r=>r.mode))].map(key=>{

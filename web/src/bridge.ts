@@ -5,6 +5,8 @@ export interface LinkEvent {
   hex: string
   note: string
   status: Status
+  matchedHex?: string | null
+  elapsedMs?: number | null
 }
 interface Response {
   type: 'result'

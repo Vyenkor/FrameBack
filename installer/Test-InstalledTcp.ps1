@@ -72,7 +72,11 @@ try {
         $expected = if ($field -eq 'ip') { '127.0.0.1' } else { [string]$port }
         if ($value -cne $expected) { throw 'Unexpected connection target.' }
     }
-    if (@(Get-FrameBackRecords).Count) { throw 'New session contains previous records.' }
+    [void](Find-FrameBackControl 'transactions')
+    $frames = (Find-FrameBackControl 'frames' -Enabled).GetCurrentPattern([TogglePattern]::Pattern)
+    if ($frames.Current.ToggleState -ne [ToggleState]::Off) { throw 'Expected transaction view at startup' }
+    $frames.Toggle()
+    if (@(Get-FrameBackRecords | Where-Object { $_ -ne '点击下方发送第一条报文' }).Count) { throw 'New session contains previous records.' }
     Invoke-FrameBackControl 'connect'
     if (!$accept.Wait(5000)) { throw 'The local TCP peer received no connection.' }
     $client = $accept.Result
@@ -112,14 +116,27 @@ try {
         $payload = [Convert]::FromHexString($response.Replace(' ',''))
         $stream.Write($payload,0,$payload.Length)
         $trace.Add([ordered]@{time=(Get-Date).ToString('O'); direction='TX'; hex=$response})
-        [void](Find-FrameBackControl $response -ByName)
+        # Highlighted Modbus fields expose a separate text node for each byte.
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $lines = @(Get-FrameBackRecords)
+            $hex = @()
+            foreach ($line in $lines) {
+                if ($line -in '发送（TX）','接收（RX）') { $hex += '' }
+                elseif ($hex.Count -and $line.Trim() -cmatch '^[0-9A-F]{2}( [0-9A-F]{2})*$') {
+                    $hex[-1] = ($hex[-1] + ' ' + $line.Trim()).Trim()
+                }
+            }
+            if ($hex.Count -eq ($expectedPayloads.Count + 2) -and $hex[-1] -ceq $response) { break }
+            if ($watch.Elapsed.TotalSeconds -gt 6) { throw "Unexpected installed UI: $($lines -join ', ')" }
+            Start-Sleep -Milliseconds 60
+        } while ($true)
         $expectedPayloads.Add($received)
         $expectedPayloads.Add($response)
         Start-Sleep -Milliseconds 160
         if ($client.Available) { throw 'Unexpected extra TCP data after one user action.' }
     }
     $lines = @(Get-FrameBackRecords)
-    $hex = @($lines | Where-Object { $_ -cmatch '^(?:[0-9A-F]{2} ){3,}[0-9A-F]{2}$' })
     if (($hex -join '|') -cne ($expectedPayloads -join '|')) { throw "Installed application log mismatch: $($lines -join ', ')" }
     $directions = @($lines | Where-Object { $_ -in '发送（TX）','接收（RX）' })
     if (($directions -join ',') -cne '发送（TX）,接收（RX）,发送（TX）,接收（RX）,发送（TX）,接收（RX）') { throw 'Unexpected TX/RX order.' }

@@ -9,14 +9,14 @@ const reference = await fs.readFile(prototype, 'utf8')
 const css = await fs.readFile(path.join(root, 'web/src/prototype.css'), 'utf8')
 assert.equal(css.trim().replaceAll('\r',''), reference.match(/<style>([\s\S]*?)<\/style>/)[1].trim().split(/\r?\n/).filter(line => !line.trim().startsWith('#sim') && !line.includes('交互探索页')).join('\n'))
 const rows = []
-const selectors = ['.brand img', '.lockup', '.side>span', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
-  '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section', 'main h2', '.logSummary', '#connect', '#linkCard label', '#linkCard input',
-  '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#count', '#count b',
-  '.foldBtn', '#linkGrip', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
-  '.editorBody', '.composer', '#request textarea', '#tool textarea', '.format', '#summary', '#send', '#motion', 'dialog[open]', '#setup[open] button',
+const selectors = ['#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.side>span', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
+  '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
+  '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#metrics .volume', '#metrics b',
+  '.foldBtn', '#resultFilter', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
+  '.editorBody', '.rawField', '#request textarea', '#tool textarea', '.previewLine', '#summary', '#send', '#motion', 'dialog[open]', '#setup[open] button',
   '#setup[open] input', '#setup[open] select', '#grid', '#head .th', '#head [data-filter]', '[data-col]', '#compare',
   '#resetCols', '#clearFilter', '#choose', '#viewDiff', '#records .direction', '#filterBox', '#query',
-  '#timerStatus', '#result .indicator', '#request .tools', '.tools button', '#notice', '#notice button',
+  '#timerStatus', '.lastState', '#request .tools', '.tools button', '#notice', '#notice button',
   '#toolName', '#toolBody', '#toolBody .fields', '#toolBody .pane', '#tool button', '#tool input', '#tool label',
   '#matrix', '#matrix th', '#matrix td', '#matrix td span', '#terminal', '#prompt', '#command', '#console', '#console b']
 async function geometry(page) {
@@ -57,7 +57,24 @@ async function compare(a, b, label, width, height, scale) {
   }
   const [left, right] = await Promise.all([geometry(a), geometry(b)])
   const mismatches = selectors.filter(s => JSON.stringify(left[s]) !== JSON.stringify(right[s]))
-  const [one, two] = await Promise.all([a.screenshot(), b.screenshot()])
+  const clock = () => a.evaluate(()=>document.querySelector('#elapsed')?.textContent)
+  let one, two
+  for (let attempt=0;attempt<4;attempt++) {
+    const before=await clock()
+    if(before) await b.evaluate(value=>{
+      const el=document.getElementById('elapsed')
+      if(el) {
+        window.clockObserver?.disconnect()
+        el.textContent=value
+        const o=new MutationObserver(()=>{if(el.textContent!==value)el.textContent=value})
+        window.clockObserver=o
+        o.observe(el,{childList:true})
+        setTimeout(()=>o.disconnect(),250)
+      }
+    },before)
+    ;[one,two]=await Promise.all([a.screenshot(),b.screenshot()])
+    if(before===await clock())break
+  }
   const actual = PNG.sync.read(one)
   const ref = PNG.sync.read(two)
   const key = [width, height, scale, label].join('-')
@@ -172,64 +189,91 @@ async function scenario(width, height, scale) {
       for (let i = 0; i < 4; i++) await view.locator('#grip').press('ArrowUp')
     }
     await check('resized')
-    for (const view of [p,ref]) await view.locator('#linkGrip').press('ArrowDown')
-    await check('link-resized')
-    for (const view of [p,ref]) await view.dblclick('#linkGrip')
-    for (const [id,label] of [['linkCard','fold-link'],['logPanel','fold-log'],['request','fold-request']]) {
-      for (const view of [p,ref]) await view.click('#'+id+' .foldBtn')
-      await check(label)
-    }
     for (const view of [p,ref]) {
-      for (const id of ['request','logPanel','linkCard']) await view.click('#'+id+' .foldBtn')
+      await view.evaluate(()=>{
+        const grip = document.getElementById('grip')
+        for(const key of ['ArrowDown','ArrowDown','ArrowUp','ArrowUp']) {
+          grip.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}))
+        }
+      })
+      await settle(view)
+      const remaining = await view.locator('#grid').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)
+      assert.ok(Math.abs(remaining)<3, 'The empty state must follow a rapid resize: '+remaining)
     }
-    for (const view of [p,ref]) await view.dblclick('#grip')
-    const pair = once(peer.server, 'connection')
-    await p.click('#connect')
-    const [socket] = await pair
-    await p.waitForSelector('#connect[aria-label="断开"]')
-    const request = '00 01 00 00 00 06 01 03 00 00 00 02'
-    for (const view of [p,ref]) await view.selectOption('#motion','off',{force:true})
-    await p.fill('#raw', request)
-    await p.waitForSelector('#send:not([aria-disabled])')
-    const sent = once(socket, 'data')
-    await p.click('#send')
-    const [received] = await sent
-    assert.equal(received.toString('hex'), '000100000006010300000002')
-    await p.waitForSelector('#records .row .bytes')
-    const time = await p.locator('#records .row time').innerText()
-    await ref.evaluate(({request, time}) => {
-      s.raw = request
-      s.online = true
-      s.busy = true
-      s.rows = [{time, type:'TX',bytes:request}]
-      s.result = tag('等待回复','info','clock')
-      draw()
-    },{request,time})
-    await check('waiting')
-    socket.write(Buffer.from('000100000007010304000c0001','hex'))
-    await p.waitForSelector('#result .ok')
-    for (const view of [p,ref]) await view.selectOption('#motion','auto',{force:true})
-    const records = await p.locator('#records .row').evaluateAll(nodes => nodes.map(n => ({
-      time:n.querySelector('time').textContent, type:n.querySelector('[data-code]').dataset.code,
-      bytes:n.querySelector('.bytes').textContent
-    })))
-    await ref.evaluate(({request,records}) => {
-      s.raw = request
-      s.online = true
-      s.busy = false
-      s.rows = records
-      s.result = tag('收到回复','ok','ok')
-      draw()
-    }, {request,records})
-    await check('connected')
-    await check('keyboard')
-    // The first two rows come from the independent peer. Exercise both
-    // interfaces through the same interactions, including modal focus.
     const both = fn => Promise.all([p,ref].map(fn))
     const click = selector => both(view => view.click(selector))
     const fill = (selector,text) => both(view => view.fill(selector,text))
     const escape = () => both(view => view.keyboard.press('Escape'))
-    await both(view => view.selectOption('#motion','off',{force:true}))
+    await click('#request .foldBtn')
+    await check('fold-request')
+    await click('#request .foldBtn')
+    await both(view=>view.dblclick('#grip'))
+    await p.evaluate(()=>{
+      window.captures=[]
+      window.chrome.webview.addEventListener('message',({data})=>{
+        if(data.type==='event')window.captures.push(data.data)
+      })
+    })
+    const pair=once(peer.server,'connection')
+    await p.click('#connect')
+    const [socket]=await pair
+    await p.waitForSelector('#editLink')
+    await ref.evaluate(()=>{s.online=true;s.connectedAt=Date.now();draw()})
+    await check('empty')
+    await click('#editLink')
+    await check('editing')
+    await click('#editLink')
+    const request='00 01 00 00 00 06 01 03 00 00 00 02'
+    await both(view=>view.selectOption('#motion','off',{force:true}))
+    await fill('#raw',request)
+    // Feed only the reference page with the independently observed transport events.
+    const sync = async () => {
+      const events=await p.evaluate(()=>window.captures)
+      await ref.evaluate(events=>{
+        for(const e of events.slice(s.rows.length)) {
+          const type={tx:'TX',rx:'RX',timeout:'超时',failed:'发送失败'}[e.type]
+          append(s,type,e.hex,e.note)
+          const t=s.rounds.at(-1)
+          s.rows.at(-1).time=e.time
+          if(type==='TX')t.time=e.time
+          if(e.elapsedMs!=null)t.ms=e.elapsedMs
+          if(e.status==='reply')t.state='正常'
+        }
+        redrawTable()
+      },events)
+    }
+    await p.waitForSelector('#send:not([aria-disabled])')
+    const sent=once(socket,'data')
+    await p.click('#send')
+    assert.equal((await sent)[0].toString('hex'),'000100000006010300000002')
+    await p.waitForSelector('[data-round="1"]')
+    await sync()
+    await ref.evaluate(()=>{s.busy=true;draw()})
+    await check('waiting')
+    socket.write(Buffer.from('000100000007010304000c0001','hex'))
+    await p.waitForSelector('.outcome.good')
+    await sync()
+    await ref.evaluate(()=>{s.busy=false;draw()})
+    await check('connected')
+    await click('[data-round="1"]')
+    await check('registers')
+    for(const f of ['I16','BIN','Float','HEX']) {
+      await both(view=>view.selectOption('.registers select',f))
+      await check('format-'+f.toLowerCase())
+    }
+    await click('[data-round="1"]')
+    await both(view=>view.locator('[data-col="3"]').press('ArrowLeft'))
+    await check('round-width')
+    await click('#resetCols')
+    await both(view=>view.selectOption('#funcFilter','3'))
+    await both(view=>view.selectOption('#resultFilter','正常'))
+    await fill('#findPacket','000C')
+    await check('round-filter')
+    await click('#clearFilter')
+    await click('#frames')
+    await check('frames')
+    const time=await p.locator('#records .row time').first().innerText()
+    await check('keyboard')
     await click('[data-filter="1"]')
     await check('direction-filter')
     await both(view => view.selectOption('#query','TX'))
@@ -295,49 +339,34 @@ async function scenario(width, height, scale) {
     assert.equal(scheduledRequest.toString('hex'),'010300000002c40b')
     await p.waitForFunction(()=>document.querySelector('#timerStatus').textContent.startsWith('1 / 1'))
     assert.ok(await p.isDisabled('#request .foldBtn'))
-    const startTime = await p.locator('#records .row time').last().textContent()
-    records.push({ time:startTime,type:'TX',bytes:'01 03 00 00 00 02 C4 0B' })
-    await ref.evaluate(records => {
+    await sync()
+    await ref.evaluate(()=>{
       $('tool').close()
-      s.rows=records
       s.busy=true
-      s.run={ sent:1,total:1,interval:600,ok:0,errors:0,timeouts:0 }
-      s.result=tag('等待回复','info','clock')
+      s.run={sent:1,total:1,interval:600,ok:0,errors:0,timeouts:0}
       draw()
-    },records)
+    })
     await check('timer-running')
     socket.write(Buffer.from('41a500ff','hex'))
     await p.waitForFunction(()=>document.querySelector('#timerStatus').textContent.startsWith('已完成 1 次'))
-    const replyTime = await p.locator('#records .row time').last().textContent()
-    records.push({ time:replyTime,type:'RX',bytes:'41 A5 00 FF' })
-    await ref.evaluate(records => {
-      s.rows=records
-      s.busy=false
-      s.run.ok=1
-      s.result=tag('收到回复','ok','ok')
-      stopTimer('已完成')
-      draw()
-    },records)
+    await sync()
+    await ref.evaluate(()=>{s.busy=false;s.run.ok=1;stopTimer('已完成');draw()})
     await check('timer-completed')
     await click('#crc')
     await fill('#raw',request)
     await both(view => view.selectOption('#motion','auto',{force:true}))
 
-    for (const view of [p,ref]) await view.click('[data-editor="1"]')
+    for (const view of [p,ref]) await view.click('[data-mode="0"]')
     await p.waitForFunction(() => document.querySelector('#frame').value.length === 35)
     await check('assembly')
-    for (const view of [p,ref]) await view.fill('#frame','00 01')
+    await fill('#qty','0')
     await p.waitForSelector('#reqError:visible')
     await check('bad-request')
-    for (const view of [p,ref]) {
-      await view.fill('#frame',request)
-      await view.waitForSelector('#reqError[hidden]',{state:'attached'})
-      await view.click('[data-op="1"]')
-    }
-    await p.waitForSelector('#reqError:visible')
+    await fill('#qty','2')
+    await click('[data-mode="1"]')
     await check('select-coil')
     for (const view of [p,ref]) await view.selectOption('#coil','1')
-    await p.waitForSelector('#writeNote .tag')
+    await p.waitForSelector('#preview:not(:empty)')
     await check('coil')
     for (const view of [p,ref]) {
       await view.selectOption('#fn','6')
@@ -356,21 +385,8 @@ async function scenario(width, height, scale) {
       if (valid || exception) socket.write(response)
       // Wait for this transaction's acknowledgement or the real 3s timeout.
       await p.waitForSelector('#send:not([aria-disabled])', {timeout:6500})
-      const newTimes = (await p.locator('#records .row time').allTextContents()).slice(-2)
-      const hex = data => data.toString('hex').toUpperCase().match(/../g).join(' ')
-      records.push({time:newTimes[0], type:'TX', bytes:hex(wire)})
-      records.push({time:newTimes[1], type:valid || exception ? 'RX' : '超时',
-        bytes:valid || exception ? hex(response) : '',
-        note:valid ? '' : exception ? '设备异常，异常码 02' : '未收到回复，请先读取核对'})
-      await ref.evaluate(({records,verdict,tid}) => {
-        s.tid = tid
-        s.nextTid = undefined
-        s.frameDraft = undefined
-        s.rows = records
-        s.result = verdict==='write-reply' ? tag('收到回复，可手动读取核对','ok','ok')
-          : verdict==='exception' ? tag('设备异常','error','error') : tag('超时','warn','clock')
-        draw()
-      }, {records,verdict,tid:wire.readUInt16BE()})
+      await sync()
+      await ref.evaluate(tid=>{s.tid=tid;s.nextTid=undefined;draw()},wire.readUInt16BE())
       await check(verdict)
     }
     // Check the live transition at every viewport, including the sticky header.
@@ -417,19 +433,20 @@ async function scenario(width, height, scale) {
       await p.waitForSelector('#serial')
       for (const view of [p,ref]) await view.selectOption('#motion','auto',{force:true})
       await check('rtu')
-      for (const view of [p,ref]) await view.click('[data-editor="1"]')
+      for (const view of [p,ref]) await view.click('[data-mode="0"]')
       await p.waitForFunction(() => document.querySelector('#frame').value.length === 23)
       await check('rtu-assembly')
-      for (const view of [p,ref]) await view.fill('#frame','01 03 00 00 00 02 00 00')
+      await fill('#station','999')
       await p.waitForSelector('#reqError:visible')
-      await check('bad-crc')
+      await check('bad-station')
+      await fill('#station','1')
       for (const view of [p,ref]) {
-        await view.click('[data-op="1"]')
+        await view.click('[data-mode="1"]')
         await view.selectOption('#fn','6')
         await view.fill('#addr','32')
         await view.fill('#value','65000')
       }
-      await p.waitForSelector('#writeNote .tag')
+      await p.waitForSelector('#preview:not(:empty)')
       await check('rtu-write')
     } else {
       await p.keyboard.press('Escape')

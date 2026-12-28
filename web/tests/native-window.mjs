@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { PNG } from 'pngjs'
 import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -10,6 +11,22 @@ const app = await desktop(0, 0, 0)
 const { page: p } = app
 const peer = await listen()
 const metrics = () => p.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])
+async function verifyCaption(state) {
+  await p.mouse.move(2, 2)
+  await settle(p)
+  const buttons = p.locator('.windowButtons button')
+  assert.equal(await buttons.count(),3)
+  for (let i=0;i<3;i++) {
+    const button=buttons.nth(i)
+    const image=PNG.sync.read(await button.screenshot({path:path.join(evidence,'caption-'+state+'-'+i+'.png')}))
+    const cols=new Set(), rows=new Set()
+    for (let y=0;y<image.height;y++) for (let x=0;x<image.width;x++) {
+      if (image.data[4*(y*image.width+x)]<175) {cols.add(x); rows.add(y)}
+    }
+    assert.ok(cols.size>=6 && rows.size>=(i===0?1:6),state+' caption icon '+i+' is missing')
+    assert.match(await button.evaluate(el=>getComputedStyle(el).fontFamily),/^"?Segoe MDL2 Assets"?$/)
+  }
+}
 let closed = false
 try {
   const log = app.log.join('')
@@ -25,8 +42,27 @@ try {
   assert.ok(Math.abs(initial[1] * scale - h) < scale)
   if (workWidth >= 1344 * scale) assert.equal(initial[0], 1280)
   if (workHeight >= 864 * scale) assert.equal(initial[1], 800)
+  await verifyCaption('home')
   await create(p, 'TCP', peer.port)
-  await p.fill('#raw', '00 F1 00')
+  // Dragging from a section label must not select the whole device workspace.
+  const from = await p.locator('#linkCard h2').boundingBox()
+  const to = await p.locator('#records .empty').boundingBox()
+  await p.mouse.move(from.x+24,from.y+8)
+  await p.mouse.down()
+  await p.mouse.move(to.x+50,to.y+10,{steps:10})
+  await p.mouse.up()
+  assert.equal(await p.evaluate(()=>getSelection().toString()),'')
+  await p.locator('#records .empty').click()
+  await p.keyboard.press('Control+a')
+  assert.equal(await p.evaluate(()=>getSelection().toString()),'')
+  for (const selector of ['.side span','#metrics h2','#linkCard label','#streamTools button','#head .th','.empty']) {
+    assert.equal(await p.locator(selector).first().evaluate(el=>getComputedStyle(el).userSelect),'none',selector)
+  }
+  for (const selector of ['#ip','#port','#raw']) {
+    if (selector==='#raw') await p.fill(selector,'00 F1 00')
+    await p.locator(selector).press('Control+a')
+    assert.ok(await p.locator(selector).evaluate(el=>el.selectionStart===0 && el.selectionEnd===el.value.length && el.value.length>0))
+  }
   const glyphs = () => p.locator('.windowButtons button').allTextContents()
   assert.deepEqual(await glyphs(), ['\uE921','\uE922','\uE8BB'])
   assert.ok(await p.evaluate(()=>document.fonts.check('10px "Segoe MDL2 Assets"')))
@@ -34,6 +70,7 @@ try {
   await p.waitForSelector('.windowButtons [aria-label="还原"]')
   await settle(p)
   assert.deepEqual(await glyphs(), ['\uE921','\uE923','\uE8BB'])
+  await verifyCaption('maximized')
   const maximized = await metrics()
   assert.ok(maximized[0] >= initial[0] && maximized[1] >= initial[1])
   assert.ok(Math.abs(maximized[0] * scale - workWidth) < scale, app.log.join(''))
@@ -42,6 +79,7 @@ try {
   await p.waitForSelector('.windowButtons [aria-label="最大化"]')
   await settle(p)
   assert.deepEqual(await metrics(), initial)
+  await verifyCaption('restored')
   // A standard Windows sizing border must not accumulate on each restore.
   for (let pass = 0; pass < 2; pass++) {
     await p.click('.windowButtons [aria-label="最大化"]')
@@ -86,3 +124,11 @@ try {
   peer.close()
   if (!closed) await app.close(false)
 }
+
+const mini = await desktop(1024,720,1)
+try {
+  await mini.page.click('.windowButtons [aria-label="最小化"]')
+  for (let n=0; n<60 && !mini.log.join('').includes('MINIMIZED'); n++) await delay(50)
+  assert.match(mini.log.join(''),/MINIMIZED/, 'Windows must minimize the window')
+  console.log('Native minimize passed')
+} finally { await mini.close() }

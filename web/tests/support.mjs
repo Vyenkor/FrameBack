@@ -10,7 +10,7 @@ import { chromium } from 'playwright-core'
 export const root = path.resolve(import.meta.dirname, '../..')
 export const evidence = path.join(root, 'artifacts',
   process.env.FRAMEBACK_WINDOW_CHECK === '1' ? 'window-check' : 'verification')
-export const prototype = path.join(root, 'Agent/Codex/FrameBack-Lab.html')
+export const prototype = path.join(root, 'Agent/Codex/FrameBack-Graphite.html')
 // Original design captures use two odd-sized viewports at 100%.
 // The desktop acceptance sizes also cover Windows 125% and 150%.
 export const layouts = [
@@ -97,7 +97,7 @@ async function launchWindow(width,height,scale,reference,compare,profile) {
     page.setDefaultTimeout(5000)
     page.on('pageerror', e => errors.push(String(e)))
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
-    await page.waitForURL(reference ? /^file:.*\/FrameBack-Lab\.html$/ : 'https://frameback.local/index.html', { timeout: 8000 })
+    await page.waitForURL(reference ? /^file:.*\/FrameBack-Graphite\.html$/ : 'https://frameback.local/index.html', { timeout: 8000 })
     await page.waitForSelector('#startPage [data-launch=TCP]', { timeout: 6000, state:'attached' })
     const restart = async () => {
       await close(true,true)

@@ -5,7 +5,7 @@ using System.Net.Sockets;
 
 namespace FrameBack.Transport;
 
-public sealed record LinkEvent(string Type, string Time, string Hex = "", string Note = "", string Status = "");
+public sealed record LinkEvent(string Type, string Time, string Hex = "", string Note = "", string Status = "", string? MatchedHex = null, long? ElapsedMs = null);
 
 public sealed class Link : IAsyncDisposable
 {
@@ -61,11 +61,14 @@ public sealed class Link : IAsyncDisposable
             or OperationCanceledException or TimeoutException or UnauthorizedAccessException;
 
     // Serialize callbacks with state transitions, including immediate replies to short writes.
-    private void Emit(string type, ReadOnlySpan<byte> bytes = default, string note = "", string status = "")
+    private void Emit(string type, ReadOnlySpan<byte> bytes = default, string note = "", string status = "", long? received = null)
     {
         var time = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         var hex = bytes.IsEmpty ? "" : BitConverter.ToString(bytes.ToArray()).Replace('-', ' ');
-        publish(new(type, time, hex, note, status));
+        long? elapsed = status is "reply" or "exception" or "timeout"
+            ? Math.Max(0, (long)Math.Round(Stopwatch.GetElapsedTime(writtenAt, received ?? Stopwatch.GetTimestamp()).TotalMilliseconds))
+            : null;
+        publish(new(type, time, hex, note, status, type == "rx" ? replies.MatchedHex : null, elapsed));
     }
 
     public async Task SendAsync(byte[] data, bool write, CancellationToken cancellationToken,
@@ -175,7 +178,7 @@ public sealed class Link : IAsyncDisposable
                         Expire();
                     var (status, note) = replies.Receive(buffer.AsSpan(0, length), received);
                     if (status.Length > 0) Finish();
-                    Emit("rx", buffer.AsSpan(0, length), note, status);
+                    Emit("rx", buffer.AsSpan(0, length), note, status, received);
                 }
                 finally { gate.Release(); }
             }

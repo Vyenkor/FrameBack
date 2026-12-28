@@ -242,6 +242,7 @@ public class TransportTests
         var error = Rtu(1, 0x83, 2);
         Assert.Equal(("", ""), tracker.Receive([.. Rtu(2, 3, 2, 0, 1), .. error[..3]], 2));
         Assert.Equal(("exception", "设备异常，异常码 02"), tracker.Receive(error[3..], 3));
+        Assert.Equal(BitConverter.ToString(error).Replace('-', ' '), tracker.MatchedHex);
     }
 
     [Fact]
@@ -263,6 +264,9 @@ public class TransportTests
         tracker.Begin(Convert.FromHexString("000200000006010300000002"), 2);
         var bytes = Convert.FromHexString("00010000000701030400010002000200000003018302");
         Assert.Equal(("exception", "迟到的回复，设备异常，异常码 02"), tracker.Receive(bytes, 3));
+        Assert.Equal("00 02 00 00 00 03 01 83 02", tracker.MatchedHex);
+        tracker.Receive([0], 4);
+        Assert.Null(tracker.MatchedHex);
     }
 
     [Fact]

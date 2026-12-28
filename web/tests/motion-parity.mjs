@@ -56,6 +56,14 @@ async function button(page,selector='#add') {
 }
 try {
   await ref.goto(pathToFileURL(prototype).href)
+  const [launch, expected] = await Promise.all([p,ref].map(async page => {
+    await page.emulateMedia({reducedMotion:'no-preference'})
+    return button(page,'[data-launch="TCP"]')
+  }))
+  assert.deepEqual(launch,expected)
+  assert.equal(launch.hovered[1],'matrix(1, 0, 0, 1, 0, -2)')
+  assert.equal(launch.released[1],'none')
+  results.launch = launch
   await create(p,'TCP',peer.port)
   await create(p,'TCP',502,'192.168.1.21')
   await ref.evaluate(port => {
@@ -70,10 +78,16 @@ try {
   assert.equal(actual.released[1],'none')
   results.button=actual
   await pair('session','.session:first-child','.session.active','selectTab',120)
-  await pair('editor','[data-editor="1"]','[data-editor="1"]','selectTab',120)
-  await pair('operation','[data-op="1"]','[data-op="1"]','selectTab',120)
-  await pair('fold','#linkCard .foldBtn','#linkCard .foldBtn svg','transform',140)
-  await pair('unfold','#linkCard .foldBtn','#linkCard .foldBtn svg','transform',140)
+  for(const i of [0,1,2]){
+    const values=await Promise.all([p,ref].map(async page=>{
+      await page.click('[data-mode="'+i+'"]')
+      return page.locator('[data-mode].chosen').evaluate(el=>[el.textContent,el.getAttribute('aria-pressed'),getComputedStyle(el).animationName])
+    }))
+    assert.deepEqual(values[0],values[1])
+    results['mode'+i]=values[0]
+  }
+  await pair('fold','#request .foldBtn','#request .foldBtn svg','transform',140)
+  await pair('unfold','#request .foldBtn','#request .foldBtn svg','transform',140)
   await pair('collapse','#toggleRail','body','grid-template-columns',200)
   await pair('settings','#options','#settings','surfaceIn',160)
   for (const page of [p,ref]) await page.keyboard.press('Escape')
@@ -83,15 +97,14 @@ try {
   await both(view => view.keyboard.press('Escape'))
   await pair('newTab','#newTab','#startPage','fadeIn',140)
   await pair('switchTab','#sessionTabs [role="tab"]','.session.active','selectTab',120)
+  await both(view=>view.click('#frames'))
   await pair('filter','[data-filter="2"]','#filterBox','surfaceIn',160)
   await both(view => view.keyboard.press('Escape'))
-  await pair('choose','#compare','#choose','fadeIn',120)
-  await both(view=>view.click('#compare'))
   await pair('convert','#convert','#tool','surfaceIn',160)
   await both(view=>view.click('#dismiss'))
   await pair('timer','#timer','#tool','surfaceIn',160)
   await both(view=>view.click('#dismiss'))
-  await both(view=>view.click('[data-editor="0"]'))
+  await both(view=>view.click('[data-mode="2"]'))
   await both(view=>view.fill('#raw','01 03 00 00 00 02'))
   const states = async (label, selector) => {
     const [software,original]=await both(view=>button(view,selector))
@@ -109,8 +122,12 @@ try {
   await p.waitForSelector('#connect[aria-label="断开"]')
   socket.write(Buffer.from([0,42,255]))
   await p.waitForSelector('#records .row')
-  await ref.evaluate(()=>{ s.online=true; append(s,'RX','00 2A FF'); draw() })
-  await pair('reuse','#records .row','.composer','reuseFlash',640,'dblclick')
+  socket.write(Buffer.from([0,42,255]))
+  await p.waitForFunction(()=>document.querySelectorAll('#records .row').length===2)
+  await ref.evaluate(()=>{ s.online=true;s.connectedAt=Date.now();append(s,'TX','00 2A FF');append(s,'RX','00 2A FF');draw() })
+  await pair('choose','#compare','#choose','fadeIn',120)
+  await both(view=>view.click('#compare'))
+  await pair('reuse','#records .row','.sendLine','reuseFlash',600,'dblclick')
   await both(view=>view.click('#notice button'))
   await pair('undoNotice','#records .row','#notice','fadeIn',120,'dblclick')
   await both(view=>view.click('#notice button'))

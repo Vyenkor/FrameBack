@@ -33,5 +33,6 @@ function update(name: ConnectionKey, event: Event) {
       <input v-else :id="prefix + key" :value="model[key]" autocomplete="off"
         :disabled="locked" :aria-invalid="invalid === key || undefined" @input="update(key, $event)">
     </label>
+    <slot />
   </div>
 </template>

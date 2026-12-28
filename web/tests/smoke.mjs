@@ -11,7 +11,7 @@ try {
   await create(page)
   assert.equal(await page.locator('.connectionStatus').innerText(), '未连接')
   await capture(page, 'tcp-disconnected')
-  await page.click('[data-editor="1"]')
+  await page.click('[data-mode="0"]')
   await page.waitForFunction(() => document.querySelector('#frame').value === '00 01 00 00 00 06 01 03 00 00 00 02')
   await capture(page, 'tcp-assembly')
   console.log('Desktop smoke passed', instance.errors)

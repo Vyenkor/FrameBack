@@ -7,12 +7,12 @@ import { evidence, layouts } from './support.mjs'
 
 const source = JSON.parse(await fs.readFile(path.join(evidence, 'parity.json'), 'utf8'))
 const rows = source.map(row => {
-  assert.match(row.key,/^\d+-\d+-[0-9.]+-[a-z-]+$/)
+  assert.match(row.key,/^\d+-\d+-[0-9.]+-[a-z0-9-]+$/)
   const [x,y,scale,...ids] = row.key.split('-')
   return { ...row, size:x+'-'+y, scale, mode:ids.join('-') }
 })
 const serial = JSON.parse(await fs.readFile(path.join(evidence,'tcp-peer-and-app.json'),'utf8')).ports
-const cases = serial.length ? 54 : 49
+const cases = serial.length ? 61 : 56
 const modes = [...new Set(rows.map(row=>row.mode))]
 assert.equal(modes.length,cases)
 for (const [w,h,scale] of layouts)

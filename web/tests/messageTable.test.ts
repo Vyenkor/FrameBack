@@ -56,19 +56,17 @@ describe('session-scoped table state', () => {
     state.comparing = true
     state.picked.push(1)
     expect(getMessageTableState(a)).toBe(state)
-    expect(getMessageTableState(b)).toEqual({ filters: ['', '', ''], comparing: false, picked: [] })
+    expect(getMessageTableState(b)).toEqual({ raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] })
   })
 })
 
 describe('message table columns', () => {
-  it('uses responsive 200px defaults and preserves globally adjusted widths', () => {
-    expect(resolveColumnWidths(900, false)).toEqual([200, 200])
-    expect(resolveColumnWidths(550, false)).toEqual([104, 93])
-    expect(resolveColumnWidths(900, true)).toEqual([200, 200])
+  it('uses compact defaults and preserves globally adjusted widths', () => {
+    expect(resolveColumnWidths()).toEqual([120, 84])
     expect(setColumnWidth(0, 120)).toBe(120)
     expect(setColumnWidth(1, 40)).toBe(76)
     expect(getColumnWidths()).toEqual([120, 76])
-    expect(resolveColumnWidths(400, false)).toEqual([120, 76])
+    expect(resolveColumnWidths()).toEqual([120, 76])
   })
 
   it('clamps large widths and resets one column or both columns', () => {
@@ -76,7 +74,7 @@ describe('message table columns', () => {
     resetColumnWidths()
     expect(getColumnWidths()).toEqual([null, null])
     setColumnWidth(1, 120)
-    expect(resolveColumnWidths(500, false)[1]).toBe(120)
+    expect(resolveColumnWidths()[1]).toBe(120)
     resetColumnWidth(1)
     expect(getColumnWidths()).toEqual([null, null])
   })

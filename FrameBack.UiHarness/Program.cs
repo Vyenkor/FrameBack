@@ -37,7 +37,7 @@ internal static class Program
             try
             {
                 var file = Path.GetFullPath(reference);
-                if (Path.GetFileName(file) != "FrameBack-Lab.html" || !File.Exists(file))
+                if (Path.GetFileName(file) != "FrameBack-Graphite.html" || !File.Exists(file))
                     throw new FileNotFoundException("Missing FrameBack reference.");
                 var web = Controls.OfType<WebView2>().Single();
                 await web.EnsureCoreWebView2Async(await CreateEnvironment());
@@ -114,6 +114,7 @@ internal static class Program
         };
         form.Resize += (_, _) =>
         {
+            if (form.WindowState == FormWindowState.Minimized) Console.WriteLine("MINIMIZED");
             if (form.WindowState == FormWindowState.Maximized)
             {
                 var client = form.RectangleToScreen(form.ClientRectangle);

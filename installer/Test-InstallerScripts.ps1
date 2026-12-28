@@ -10,10 +10,10 @@ $issPath = Join-Path $scriptDir 'FrameBack.iss'
 $repoRoot = (Resolve-Path (Join-Path $scriptDir '..')).Path
 $artifactRoot = Join-Path $repoRoot 'artifacts'
 . (Join-Path $scriptDir 'PackageLayout.ps1')
-$standard = Get-FrameBackPackageLayout -Version '0.2.1'
-$full = Get-FrameBackPackageLayout -Version '0.2.1' -BundleWebView2
+$standard = Get-FrameBackPackageLayout -Version '0.3.0'
+$full = Get-FrameBackPackageLayout -Version '0.3.0' -BundleWebView2
 if ($standard.Setup -eq $full.Setup -or $standard.Runtime -eq $full.Runtime -or $standard.Metadata -eq $full.Metadata) { throw 'Package variants must not overwrite each other.' }
-if ($standard.Setup -ne (Join-Path $repoRoot 'release\FrameBack-0.2.1-x64-Setup.exe')) { throw 'Unexpected release path' }
+if ($standard.Setup -ne (Join-Path $repoRoot 'release\FrameBack-0.3.0-x64-Setup.exe')) { throw 'Unexpected release path' }
 $fixture = Join-Path $artifactRoot ('layout-test-' + [guid]::NewGuid().ToString('N'))
 $forbidden = New-Item -ItemType Directory -Path (Join-Path $fixture 'Agent') -Force
 try {
@@ -100,7 +100,7 @@ if ((Test-Path -LiteralPath $isccPath) -and (Test-Path -LiteralPath $runtimePath
         FRAMEBACK_ICON_PATH = $env:FRAMEBACK_ICON_PATH
     }
     try {
-        $env:FRAMEBACK_VERSION = '0.2.1'
+        $env:FRAMEBACK_VERSION = '0.3.0'
         $env:FRAMEBACK_PUBLISH_DIR = $scratchDir
         $env:FRAMEBACK_RUNTIME_PATH = $runtimePath
         $env:FRAMEBACK_ICON_PATH = $iconPath

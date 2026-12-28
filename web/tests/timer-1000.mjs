@@ -44,7 +44,7 @@ try {
     }
   })
   await p.waitForSelector('#connect[aria-label="断开"]')
-  await p.click('[data-editor="1"]')
+  await p.click('[data-mode="0"]')
   await p.waitForSelector('#send:not([aria-disabled])')
   await p.click('#timer')
   await p.fill('#interval',String(interval))
@@ -68,9 +68,12 @@ try {
   assert.deepEqual(faults,[])
   const status = await p.locator('#timerStatus').innerText()
   assert.equal(status,'已完成 1000 次　正常 990　异常 10　超时 0')
-  assert.deepEqual(await p.locator('#count b').allTextContents(),['1000','1000'])
+  assert.equal(await p.locator('.transaction').count(),1000)
+  assert.equal(await p.locator('.transaction .outcome.good').count(),990)
+  await p.click('#frames')
+  await settle(p)
   const log = await p.locator('#records .row').evaluateAll(els=>els.map(el=>[
-    el.querySelector('[data-code]')?.dataset.code,el.querySelector('.bytes').firstChild?.textContent,
+    el.querySelector('[data-code]')?.dataset.code,el.querySelector('.bytes').childNodes.length ? [...el.querySelector('.bytes').childNodes].filter(n=>!n.classList?.contains('bad')).map(n=>n.textContent).join('') : '',
   ]))
   assert.equal(log.length,count*2)
   pairs.forEach(({request,response},i)=>{
@@ -85,10 +88,10 @@ try {
   await settle(p)
   const first = () => p.locator('#grid').evaluate(el=>el.scrollTop)
   const offset = await first()
-  await p.click('#logPanel .foldBtn')
+  await p.click('#request .foldBtn')
   await settle(p)
-  assert.ok(await p.isHidden('#grid'))
-  await p.click('#logPanel .foldBtn')
+  assert.ok(await p.isHidden('#request .editorBody'))
+  await p.click('#request .foldBtn')
   await settle(p)
   assert.equal(await first(),offset)
   const deltas = pairs.slice(1).map((pair,i)=>pair.ms-pairs[i].ms).sort((a,b)=>a-b)

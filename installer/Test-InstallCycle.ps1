@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.2.1', [switch]$BundleWebView2, [switch]$Isolated)
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.0', [switch]$BundleWebView2, [switch]$Isolated)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -89,11 +89,16 @@ try {
         param([IntPtr]$handle)
         & (Join-Path $PSScriptRoot 'Test-InstalledTcp.ps1') -Handle $handle -Evidence (Join-Path $artifacts 'verification')
     }
+    $oldArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
     $oldProfile = $env:WEBVIEW2_USER_DATA_FOLDER
     try {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$oldArgs --force-renderer-accessibility"
         $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $runDir 'TestProfile'
         $launch = [FrameBackWindowProbe]::Run($exe,$probe)
-    } finally { [Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$oldProfile) }
+    } finally {
+        [Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$oldProfile)
+        [Environment]::SetEnvironmentVariable('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS',$oldArgs)
+    }
     Write-Output $launch
     Write-Output 'Installed TCP: two manual requests and one CRC timer verified. Both local terminals returned the computed results.'
 } finally {

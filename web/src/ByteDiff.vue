@@ -65,11 +65,11 @@ onBeforeUnmount(() => {
             <tr>
               <th scope="col">偏移</th>
               <th scope="col">
-                <div class="source"><b class="a">A</b><Icon :name="rows[0].type === 'tx' ? 'TX' : 'RX'" />{{ sourceLabel(rows[0]) }}</div>
+                <div class="source" :class="rows[0].type.toUpperCase()"><b class="a">A</b><Icon :name="rows[0].type === 'tx' ? 'TX' : 'RX'" />{{ sourceLabel(rows[0]) }}</div>
                 <div class="meta"><time>{{ rows[0].time }}</time><span>{{ aBytes.length }} 字节</span></div>
               </th>
               <th scope="col">
-                <div class="source"><b class="b">B</b><Icon :name="rows[1].type === 'tx' ? 'TX' : 'RX'" />{{ sourceLabel(rows[1]) }}</div>
+                <div class="source" :class="rows[1].type.toUpperCase()"><b class="b">B</b><Icon :name="rows[1].type === 'tx' ? 'TX' : 'RX'" />{{ sourceLabel(rows[1]) }}</div>
                 <div class="meta"><time>{{ rows[1].time }}</time><span>{{ bBytes.length }} 字节</span></div>
               </th>
             </tr>

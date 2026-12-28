@@ -1,5 +1,6 @@
+import { appendEvent, type Round } from './transactions'
 import type { Call, LinkEvent, Status } from './bridge'
-import { getMessageTableState, matchesMessage } from './messageTable'
+import { getMessageTableState, matchesRound } from './messageTable'
 import { beginSeries, finishRound, recordSeriesWrite, running, stopSeries, type Series } from './series'
 
 export type Protocol = 'TCP' | 'RTU'
@@ -46,9 +47,9 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
     autoCRC: false, series: null as Series | null,
     reading: newForm('3'), writing: newForm('5'), write: false, tid: 1,
     version: 0, preview: null as Preview | null, validating: false, invalid: '', error: '',
-    folded: { linkCard: false, logPanel: false, request: false }, linkSpace: 16,
-    height: 56, rawSelection: selection(), frameSelection: selection(),
-    rows: [] as LinkEvent[], tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
+    folded: { request: false },
+    connectedAt: 0, height: 64, rawSelection: selection(),
+    rounds: [] as Round[], rows: [] as LinkEvent[], tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
     scroll: 0, panelScroll: 0, follow: true, unread: false
   }
 }
@@ -74,7 +75,7 @@ export function sendTip(s: Session) {
   if (s.busy) return '等待回复'
   if (!s.generation) return s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
   if (!s.assisted && !s.raw.trim()) return '请输入十六进制报文'
-  return s.assisted && s.write ? '写入' : '发送'
+  return '发送'
 }
 
 export function describe(error: unknown) {
@@ -108,7 +109,7 @@ export class Controller {
     s.opening = true
     try {
       const generation = await this.call<number>('open', s.id, { endpoint })
-      if (!s.closed) { s.generation = generation; s.result = '' }
+      if (!s.closed) { s.generation = generation; s.connectedAt = Date.now(); s.result = '' }
     } catch (error) { s.openFailed = true; s.linkError = describe(error) }
     finally { s.opening = false }
   }
@@ -189,11 +190,13 @@ export class Controller {
       s.generation = 0
       s.openFailed = false
       s.linkError = event.note
+      const last = s.rounds.at(-1)
+      if (last?.state === '等待') last.state = '失败'
       // EOF ends the wait. Only a write error can label a request as failed.
       if (s.busy) { s.result = ''; s.resultNote = '' }
     } else {
-      s.rows.push(event)
-      if (!s.follow && matchesMessage(event, getMessageTableState(s).filters)) s.unread = true
+      appendEvent(s, event)
+      if (!s.follow && matchesRound(getMessageTableState(s), s.rounds.at(-1)!, event)) s.unread = true
       if (event.type === 'tx') { s.tx++; recordSeriesWrite(s, event.hex) }
       if (event.type === 'rx') s.rx++
       if (event.status) {

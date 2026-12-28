@@ -7,7 +7,7 @@
     <ApplicationIcon>../assets/FrameBack.ico</ApplicationIcon>
     <AssemblyName>FrameBack</AssemblyName>
     <RootNamespace>FrameBack.Desktop</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <Product>FrameBack</Product>
     <PlatformTarget>x64</PlatformTarget>
     <Nullable>enable</Nullable>

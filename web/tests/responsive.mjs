@@ -36,14 +36,14 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720]]) {
     await create(p)
     await measure('raw')
     await p.fill('#raw','00 AA 04')
-    await p.click('[data-editor="1"]')
+    await p.click('[data-mode="0"]')
     await measure('assisted')
     await p.click('#toggleRail')
     await measure('compact')
     await p.click('#timer')
     await measure('timer')
     await p.keyboard.press('Escape')
-    await p.click('[data-editor="0"]')
+    await p.click('[data-mode="2"]')
     assert.equal(await p.inputValue('#raw'),'00 AA 04')
   } finally { await host.close() }
 }

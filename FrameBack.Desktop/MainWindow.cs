@@ -21,7 +21,7 @@ public class MainWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
-        BackColor = _web.DefaultBackgroundColor = Color.FromArgb(237, 237, 238);
+        BackColor = _web.DefaultBackgroundColor = Color.FromArgb(237, 238, 240);
         Controls.Add(_web);
         _bridge = new(Post, action => BeginInvoke(() => WindowAction(action)), BrowseDirectoryAsync);
     }
@@ -160,7 +160,8 @@ public class MainWindow : Form
                 // searches, or facilities for saving the local application page.
                 var menu = args.MenuItems;
                 for (var i = menu.Count - 1; i >= 0; i--)
-                    if (menu[i].Name is not ("undo" or "redo" or "cut" or "copy" or "paste" or "selectAll"))
+                    if (menu[i].Name is not ("undo" or "redo" or "cut" or "copy" or "paste" or "selectAll")
+                        || (menu[i].Name == "selectAll" && !args.ContextMenuTarget.IsEditable))
                         menu.RemoveAt(i);
                 args.Handled = menu.Count == 0;
             };
@@ -177,7 +178,14 @@ public class MainWindow : Form
             core.FrameNavigationStarting += (_, args) => args.Cancel = true;
             core.NewWindowRequested += (_, args) => args.Handled = true;
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
-            core.DownloadStarting += (_, args) => args.Cancel = true;
+            core.DownloadStarting += (_, args) =>
+            {
+                // Only the workspace's CSV export can use WebView2's download UI.
+                var file = Path.GetFileName(args.ResultFilePath);
+                args.Cancel = !Origin.Trusted(core.Source)
+                    || !args.DownloadOperation.Uri.StartsWith("blob:https://frameback.local/", StringComparison.Ordinal)
+                    || !System.Text.RegularExpressions.Regex.IsMatch(file, @"^FrameBack-[0-9]+\.csv$");
+            };
             core.ProcessFailed += (_, args) =>
             {
                 if (args.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited

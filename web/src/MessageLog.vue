@@ -3,30 +3,87 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import type { LinkEvent } from './bridge'
 import { parseHex } from './conversion'
 import type { Session } from './model'
-import { filterMessages, getMessageTableState, matchesMessage, resetColumnWidth, resetColumnWidths, resolveColumnWidths, setColumnWidth } from './messageTable'
-import { moves, useSpinner } from './ui'
+import { getColumnWidths, getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resetColumnWidths, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
-import FoldButton from './FoldButton.vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ s: Session, timerText: string, running: boolean }>()
-const emit = defineEmits<{ reuse: [hex: string], notice: [text: string] }>()
+const emit = defineEmits<{ reuse: [hex: string], notice: [text: string, undo?: () => void] }>()
 const s = props.s
 const state = reactive(getMessageTableState(s))
 const records = ref<HTMLElement>()
 const grid = ref<HTMLElement>()
-const spinner = useSpinner(() => s.busy)
-const title = computed(() => {
-  switch (s.result) {
-    case 'waiting': return '等待回复'
-    case 'reply': return s.resultNote || '收到回复'
-    case 'exception': return '设备异常'
-    case 'timeout': return '超时'
-    case 'failed': return '发送失败'
-    default: return ''
-  }
+import RoundRow from './RoundRow.vue'
+import WireBytes from './WireBytes.vue'
+import { code, fnName, size, csv, metrics, type Round } from './transactions'
+import { minimum, roundWidths, roundLayout, changeRoundWidth } from './columnLayout'
+const raw = computed(()=>state.raw || state.comparing)
+const filtered = computed(()=>!!(state.search || state.fc || state.outcome || state.filters.some(Boolean)))
+const stats = computed(()=>metrics(s.rounds))
+const last = computed(()=>s.rounds.at(-1)?.state)
+const counters = computed<[string,string|number,string?][]>(()=>[
+  ['事务',stats.value.total],['成功率',stats.value.rate],['平均耗时',stats.value.avg],
+  ['正常',stats.value.ok,'green'],['异常',stats.value.errors,'red'],['超时',stats.value.timeout,'amber']
+])
+const volume = computed(()=>s.rows.reduce((a,r)=>{
+  if (r.type==='tx'||r.type==='rx') a[r.type]+=size(r)
+  return a
+},{tx:0,rx:0}))
+const codes = computed(()=>[...new Set([1,2,3,4,5,6,...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
+const matches = (t:Round,row:LinkEvent) => matchesRound(state,t,row)
+const visibleRounds = computed(()=>filtered.value?s.rounds.filter(t=>t.indices.some(i=>matches(t,s.rows[i]))):s.rounds)
+const visibleRows = computed(()=>visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))
+const comparable = computed(()=>{
+  let count=0
+  for(const t of visibleRounds.value) for(const i of t.indices) if(s.rows[i].hex && (!filtered.value || matches(t,s.rows[i])) && ++count===2)return true
+  return false
 })
-const visibleRows = computed(() => filterMessages(s.rows, state.filters))
+watch(()=>[state.fc,state.outcome,state.search,...state.filters,s.rows.length],()=>{
+  if(state.picked.length)state.picked=state.picked.filter(i=>visibleRows.value.some(r=>r.index===i))
+})
+function view(frames:boolean) {
+  state.raw=frames
+  state.comparing=false
+  state.picked=[]
+  closeFilter()
+}
+function exportLog() {
+  const lines=raw.value||state.filters[1]?visibleRows.value:visibleRounds.value.flatMap(t=>t.indices.map(i=>({t,row:s.rows[i]})))
+  if(!lines.length)return
+  const url=URL.createObjectURL(new Blob([csv(lines)],{type:'text/csv;charset=utf-8'}))
+  const a=document.createElement('a')
+  a.href=url
+  a.download='FrameBack-'+Date.now()+'.csv'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+function clearLog() {
+  if(s.busy||props.running||!s.rows.length)return
+  const {rows,rounds,tx,rx,series,result,resultNote}=s
+  s.rows=[]
+  s.rounds=[]
+  s.tx=s.rx=0
+  s.series=null
+  s.result=''
+  s.resultNote=''
+  s.follow=true
+  s.unread=false
+  view(state.raw)
+  clearFilters()
+  emit('notice','已清空报文',()=>{
+    for(const t of s.rounds) {
+      t.id+=rounds.length
+      t.indices=t.indices.map(i=>i+rows.length)
+    }
+    if(!s.rounds.length && !s.busy && !s.series) Object.assign(s,{series,result,resultNote})
+    s.rows=rows.concat(s.rows)
+    s.rounds=rounds.concat(s.rounds)
+    s.tx+=tx
+    s.rx+=rx
+    state.picked=[]
+    emit('notice','已恢复报文')
+  })
+}
 // Keep source indexes stable for filtering, comparison and selection. Each
 // block lets WebView skip layout of offscreen rows while the rail moves.
 const blockSize = 32
@@ -55,9 +112,7 @@ const filterValue = ref('')
 const filterError = ref('')
 const filterPosition = ref({ left: 6, top: 6 })
 const diffOpen = ref(false)
-const actualWidths = ref<[number, number]>([200, 200])
 let resizeObserver: ResizeObserver | undefined
-let drag: { index: 0 | 1, pointer: number, startX: number, startWidth: number } | undefined
 
 function isSelectedText() {
   const selection = window.getSelection()
@@ -74,7 +129,7 @@ function jump() {
 
 function onScroll() {
   const el = grid.value
-  if (!el || s.folded.logPanel) return
+  if (!el) return
   s.scroll = el.scrollTop
   if (isSelectedText()) return
   s.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 3
@@ -93,54 +148,48 @@ function copySelection(event: ClipboardEvent) {
   event.preventDefault()
 }
 
+const gridWidth=ref(0)
+const actualWidths=computed(()=>raw.value?resolveColumnWidths():roundLayout(gridWidth.value))
+const customized=ref(getColumnWidths().some(w=>w!==null))
+const modified=computed(()=>raw.value?customized.value:roundWidths.some(w=>w!==null))
+const headers=computed(()=>raw.value?['时间','方向','十六进制原文']:['#','时间','功能','参数','结果','耗时',''])
 function refreshWidths() {
-  const el = grid.value
-  if (!el || s.folded.logPanel) return
-  const widths = resolveColumnWidths(el.clientWidth, state.comparing)
-  if (actualWidths.value[0] === widths[0] && actualWidths.value[1] === widths[1] &&
-      el.style.getPropertyValue('--time') && el.style.getPropertyValue('--dir')) return
-  actualWidths.value = widths
-  el.style.setProperty('--time', `${widths[0]}px`)
-  el.style.setProperty('--dir', `${widths[1]}px`)
+  const el=grid.value
+  if(!el)return
+  gridWidth.value=el.clientWidth
+  const widths=actualWidths.value
+  el.style.setProperty('--round-cols',widths.map(w=>w+'px').join(' '))
+  el.style.setProperty('--round-min',widths.reduce((a,b)=>a+b,24)+'px')
+  const [time,dir]=resolveColumnWidths()
+  el.style.setProperty('--time',time+'px')
+  el.style.setProperty('--dir',dir+'px')
 }
-
-function beginResize(event: PointerEvent, index: 0 | 1) {
-  if (event.button !== 0) return
-  event.preventDefault()
-  const target = event.currentTarget as HTMLElement
-  const width = Number(target.getAttribute('aria-valuenow')) || actualWidths.value[index]
-  drag = { index, pointer: event.pointerId, startX: event.clientX, startWidth: width }
-  target.setPointerCapture(event.pointerId)
-}
-
-function moveResize(event: PointerEvent) {
-  if (!drag || event.pointerId !== drag.pointer) return
-  const width = setColumnWidth(drag.index, drag.startWidth + event.clientX - drag.startX)
-  actualWidths.value[drag.index] = width
-  grid.value?.style.setProperty(drag.index === 0 ? '--time' : '--dir', `${width}px`)
-}
-
-function endResize() { drag = undefined }
-
-function keyboardResize(event: KeyboardEvent, index: 0 | 1) {
-  const current = Number((event.currentTarget as HTMLElement).getAttribute('aria-valuenow')) || actualWidths.value[index]
-  if (event.key === 'Home') {
-    event.preventDefault()
-    resetColumnWidth(index)
-    refreshWidths()
-  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    event.preventDefault()
-    const width = setColumnWidth(index, current + (event.key === 'ArrowLeft' ? -10 : 10))
-    actualWidths.value[index] = width
-    grid.value?.style.setProperty(index === 0 ? '--time' : '--dir', `${width}px`)
-  }
-}
-
-function resetWidths() {
-  resetColumnWidths()
+function adjust(i:number,w:number) {
+  if(raw.value) {
+    setColumnWidth(i===0?0:1,w)
+    customized.value=true
+  }else changeRoundWidth(i,w,actualWidths.value)
   refreshWidths()
-  if (grid.value) grid.value.scrollLeft = 0
 }
+function beginResize(e:PointerEvent,i:number) {
+  if(e.button!==0)return
+  e.preventDefault()
+  const el=e.currentTarget as HTMLElement,x=e.clientX,w=actualWidths.value[i]
+  el.setPointerCapture(e.pointerId)
+  el.onpointermove=event=>{if(el.hasPointerCapture(event.pointerId))adjust(i,w+event.clientX-x)}
+  el.onlostpointercapture=()=>{el.onpointermove=null}
+}
+function resetWidths(i?:number) {
+  if(raw.value) {
+    if(i==null)resetColumnWidths()
+    else resetColumnWidth(i===0?0:1)
+    customized.value=getColumnWidths().some(w=>w!==null)
+  } else if(i==null) roundWidths.fill(null)
+  else roundWidths[i]=null
+  refreshWidths()
+  if(grid.value && i==null)grid.value.scrollLeft=0
+}
+watch(raw,()=>nextTick(refreshWidths))
 
 async function openFilter(event: MouseEvent, index: number) {
   if (filterOpen.value === index) {
@@ -196,6 +245,7 @@ function resetFilter() {
 
 function clearFilters() {
   state.filters.splice(0, 3, '', '', '')
+  state.fc=state.outcome=state.search=''
 }
 
 function onDocumentPointerDown(event: PointerEvent) {
@@ -239,19 +289,11 @@ function showDiff() {
   if (canCompare.value) diffOpen.value = true
 }
 
-function columnIndex(index: number): 0 | 1 { return index === 0 ? 0 : 1 }
-function onHeaderPointerDown(event: PointerEvent, index: number) { beginResize(event, columnIndex(index)) }
-function onHeaderDoubleClick(index: number) { resetColumnWidth(columnIndex(index)); refreshWidths() }
-function onHeaderKeydown(event: KeyboardEvent, index: number) { keyboardResize(event, columnIndex(index)) }
-
 watch(() => s.rows.length, (count, previous) => {
   // A WebView message may add several rows before the next render.
   // Hidden rows update totals, but must not move the reader or show the arrow.
-  if (count <= previous || !s.rows.slice(previous).some(row => matchesMessage(row, state.filters))) return
-  if (s.folded.logPanel) {
-    if (!s.follow) s.unread = true
-    return
-  }
+  if (count <= previous || (filtered.value && !visibleRounds.value.some(t =>
+    t.indices.some(i=>i>=previous && matches(t,s.rows[i]))))) return
   refreshWidths()
   if (isSelectedText() || !s.follow) {
     s.follow = false
@@ -259,57 +301,12 @@ watch(() => s.rows.length, (count, previous) => {
   } else jump()
 }, { flush: 'post' })
 
+// A queued scroll event can run before ResizeObserver on consecutive key presses.
+// Keep the bottom anchored in the same render as the new panel height.
+watch(() => s.height, () => {
+  if (s.follow && !isSelectedText()) jump()
+}, { flush: 'post' })
 watch(s.folded, () => closeFilter())
-// Keep the expanded geometry during the slide. Only the clip and the
-// request panel transform change per frame, even for a long packet log.
-const collapsed = ref(s.folded.logPanel)
-let slide: Animation | undefined
-let crop: Animation | undefined
-function cancelFold() {
-  slide?.cancel()
-  crop?.cancel()
-  slide = crop = undefined
-}
-watch([() => s.folded.logPanel, moves], async ([folded, animate], [wasFolded], cleanup) => {
-  const el = grid.value
-  if (!el) return
-  const panel = el.parentElement!
-  const request = panel.nextElementSibling as HTMLElement | null
-  const start = request?.getBoundingClientRect().top
-  if (folded && !wasFolded) s.scroll = el.scrollTop
-  cancelFold()
-  let stale = false
-  cleanup(() => { stale = true })
-  const canSlide = animate && folded !== wasFolded && !panel.parentElement?.scrollTop
-  collapsed.value = folded && !canSlide
-  await nextTick()
-  if (stale || !grid.value) return
-  if (!folded) {
-    refreshWidths()
-    if (s.follow) jump()
-    else el.scrollTop = s.scroll
-  }
-  if (!canSlide || !request || start === undefined) return
-  const bottom = request.getBoundingClientRect().top
-  const bar = panel.querySelector('.logbar')!.getBoundingClientRect()
-  const distance = Math.max(0, bottom - bar.bottom)
-  const from = Math.min(distance, Math.max(0, bottom - start))
-  const to = folded ? distance : 0
-  if (Math.abs(to - from) < 1) { collapsed.value = folded; return }
-  const timing: KeyframeAnimationOptions = {
-    duration: 140 * Math.abs(to - from) / distance, easing: 'cubic-bezier(.2,0,0,1)', fill: 'both'
-  }
-  slide = request.animate([from,to].map(y => ({ transform: 'translateY(-' + y + 'px)' })), timing)
-  crop = panel.animate([from,to].map(y => ({ clipPath: 'inset(0 0 ' + y + 'px)' })), timing)
-  slide.onfinish = () => {
-    if (stale) return
-    collapsed.value = folded
-    cancelFold()
-  }
-})
-
-watch(() => state.comparing, () => nextTick(refreshWidths))
-
 onMounted(() => {
   const el = grid.value!
   if (s.follow) jump()
@@ -317,7 +314,7 @@ onMounted(() => {
   if (grid.value) {
     resizeObserver = new ResizeObserver(() => {
       refreshWidths()
-      if (!s.folded.logPanel && s.follow && !isSelectedText()) jump()
+      if (s.follow && !isSelectedText()) jump()
     })
     resizeObserver.observe(grid.value)
     if (records.value) resizeObserver.observe(records.value)
@@ -329,8 +326,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  cancelFold()
-  if (grid.value && !s.folded.logPanel) s.scroll = grid.value.scrollTop
+  if (grid.value) s.scroll = grid.value.scrollTop
   resizeObserver?.disconnect()
   document.removeEventListener('copy', copySelection)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
@@ -339,54 +335,46 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section :class="{ folded: collapsed }" id="logPanel" class="log">
-    <div class="bar logbar">
-      <div class="logSummary">
-      <FoldButton v-model="s.folded.logPanel" name="报文区" />
-      <h2><Icon name="log" />报文<span id="result" role="status">
-        <span v-if="s.result === 'waiting' || s.result === 'reply'" role="img" tabindex="0" class="indicator"
-          :class="s.busy ? 'info' : 'ok'" :aria-label="title" :data-tip="title">
-          <Icon :name="s.busy ? (spinner ? 'spin' : 'clock') : 'ok'" />
-        </span>
-        <span v-else-if="title" class="tag" :class="s.result === 'timeout' ? 'warn' : 'error'"
-          :data-tip="s.resultNote || undefined">
-          <Icon :name="s.result === 'timeout' ? 'clock' : 'error'" />{{ title }}
-        </span>
-      </span></h2>
-      <div id="count">
-        <span><Icon name="TX" />发送<b>{{ s.tx }}</b></span>
-        <span><Icon name="RX" />接收<b>{{ s.rx }}</b></span>
-      </div>
-      </div>
-      <span id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</span>
-      <div class="flex">
-        <button id="clearFilter" class="lite" :hidden="!state.filters.some(Boolean)" @click="clearFilters">清除筛选</button>
-        <button id="resetCols" class="icon" aria-label="恢复列宽" data-tip="恢复列宽" @click="resetWidths"><Icon name="reset" /></button>
-        <button id="compare" class="lite" :aria-pressed="state.comparing" @click="toggleCompare">
-          <Icon name="compare" />{{ state.comparing ? '退出对比' : '对比' }}
-        </button>
-      </div>
+  <section id="logPanel" class="log">
+    <span v-if="s.resultNote" class="connectionStatus" id="resultNote" role="status">{{ s.resultNote }}</span>
+    <div id="metrics" aria-label="通讯统计">
+      <h2><Icon name="log"/>报文<i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i></h2>
+      <span v-for="[name,value,color] in counters" :key="name"><i v-if="color" class="pip" :class="color"/>{{ name }}<b>{{ value }}</b></span>
+      <span title="发送和接收字节数"><b class="volume TX" :aria-label="'发送 '+volume.tx+' 字节'"><Icon name="TX"/>{{ volume.tx }}</b><b class="volume RX" :aria-label="'接收 '+volume.rx+' 字节'"><Icon name="RX"/>{{ volume.rx }}</b>字节</span>
     </div>
-    <div id="choose" :hidden="!state.comparing">
-      已选 {{ state.picked.length }} / 2
-      <button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">查看差异</button>
+    <div id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</div>
+    <div id="streamTools">
+      <div class="segment"><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button></div>
+      <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
+      <select id="resultFilter" v-model="state.outcome" aria-label="结果"><option value="">全部结果</option><option v-for="v in ['正常','异常','超时','失败','等待','回显','接收']" :key="v">{{ v }}</option></select>
+      <select id="direction" v-model="state.filters[1]" :hidden="!raw" aria-label="方向"><option value="">方向</option><option value="TX">发送</option><option value="RX">接收</option><option>超时</option><option>发送失败</option></select>
+      <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters">清除筛选</button>
+      <button id="resetCols" class="lite" :hidden="!modified" @click="resetWidths()">恢复列宽</button>
+      <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
+      <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
+      <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
     </div>
-    <div id="grid" ref="grid" :class="{ comparing: state.comparing }" @scroll="onScroll">
+    <div id="choose" :hidden="!state.comparing">已选 {{ state.picked.length }} / 2<button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">查看差异</button></div>
+    <div id="grid" ref="grid" :class="{comparing:state.comparing,byRound:!raw}" @scroll="onScroll">
       <div class="row head" id="head">
-        <div v-for="(label, index) in ['时间', '方向', '十六进制原文']" :key="label" class="th">
-          <button type="button" :data-filter="index" :aria-label="`筛选${label}`" :aria-pressed="!!state.filters[index]"
-            :class="{ filtered: !!state.filters[index] }" @click="openFilter($event, index)">
-            {{ label }}<Icon name="filter" />
-          </button>
-          <i v-if="index < 2" role="separator" aria-orientation="vertical" tabindex="0"
-            :data-col="index" :aria-label="`调整${label}列宽`" :aria-valuemin="index === 0 ? 102 : 76" aria-valuemax="1200"
-            :aria-valuenow="actualWidths[index]" data-tip="拖动调整，双击还原"
-            @pointerdown="onHeaderPointerDown($event, index)" @pointermove="moveResize"
-            @pointerup="endResize" @pointercancel="endResize" @lostpointercapture="endResize"
-            @dblclick="onHeaderDoubleClick(index)" @keydown="onHeaderKeydown($event, index)" />
-        </div>
+        <component :is="raw?'div':'span'" v-for="(label,i) in headers" :key="i" :class="{th:raw||i<5}">
+          <button v-if="raw" :data-filter="i" :aria-label="'筛选'+label" :class="{filtered:!!state.filters[i]}" @click="openFilter($event,i)">{{ label }}<Icon name="filter"/></button>
+          <label v-else-if="i===2" class="functionFilter"><b>{{ state.fc?code(+state.fc)+' '+fnName(+state.fc):'功能' }}</b><Icon name="filter"/><select id="funcFilter" v-model="state.fc" aria-label="功能码"><option value="">功能</option><option v-for="f in codes" :key="f" :value="String(f)">{{ code(f) }} {{ fnName(f) }}</option></select></label>
+          <template v-else>{{ label }}</template>
+          <i v-if="i<(raw?2:5)" role="separator" aria-orientation="vertical" tabindex="0"
+            :data-col="i" :aria-label="'调整'+(label==='#'?'序号':label)+'列宽'" :aria-valuemin="raw?[102,76][i]:minimum[i]"
+            :aria-valuemax="!raw&&i===4?actualWidths[4]+actualWidths[5]-68:!raw&&i===3?actualWidths[3]+actualWidths[4]-72:1200"
+            :aria-valuenow="actualWidths[i]" data-tip="拖动调整，双击还原"
+            @pointerdown="beginResize($event,i)" @dblclick="resetWidths(i)" @keydown.home.prevent="resetWidths(i)"
+            @keydown.left.prevent="adjust(i,actualWidths[i]-10)" @keydown.right.prevent="adjust(i,actualWidths[i]+10)" />
+        </component>
       </div>
       <div id="records" ref="records" tabindex="0" aria-label="报文记录">
+        <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
+        <template v-else-if="!raw">
+          <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :filter="state.filters[1]" @reuse="emit('reuse',$event)"/>
+        </template>
+        <template v-else>
         <div v-for="(block, i) in blocks" :key="i" class="recordBlock"
           v-memo="[block, state.comparing, state.picked[0], state.picked[1]]"
           :style="{ '--rows': block.length }">
@@ -401,14 +389,14 @@ onBeforeUnmount(() => {
               <Icon :name="row.type === 'tx' ? 'TX' : 'RX'" />{{ row.type === 'tx' ? '发送' : '接收' }}
             </span>
             <span v-else class="direction">{{ row.type === 'timeout' ? '超时' : '发送失败' }}</span>
-            <div class="bytes">{{ row.hex }}<div v-if="row.note" class="bad">{{ row.note }}</div></div>
+            <div class="bytes"><WireBytes :hex="row.hex" :tcp="s.protocol==='TCP'"/><div v-if="row.note" class="bad">{{ row.note }}</div></div>
             <button v-if="state.comparing && row.hex" class="icon" :data-pick="index" :aria-pressed="state.picked.includes(index)"
               :aria-label="`选择第 ${index + 1} 条报文`" @click.stop="togglePick(index)">
               <span v-if="!state.picked.includes(index)">○</span><span v-else class="tag info">{{ state.picked.indexOf(index) ? 'B' : 'A' }}</span>
             </button>
           </div>
         </div>
-        <div v-if="state.filters.some(Boolean) && !visibleRows.length" class="empty">无匹配报文</div>
+        </template>
       </div>
     </div>
     <button id="jump" aria-label="跳至最新报文" data-tip="跳至最新报文" :hidden="!s.unread" @click="jump"><Icon name="RX" /></button>
