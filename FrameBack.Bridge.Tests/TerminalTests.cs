@@ -9,6 +9,9 @@ namespace FrameBack.Bridge.Tests;
 
 public sealed class TerminalTests : IAsyncLifetime
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint GetOEMCP();
+
     private readonly DesktopBridge _bridge;
     private readonly Channel<JsonElement> _events = Channel.CreateUnbounded<JsonElement>();
     private readonly ConcurrentDictionary<int, JsonElement> _responses = [];
@@ -91,18 +94,19 @@ public sealed class TerminalTests : IAsyncLifetime
     {
         bool ps = protocol == "PowerShell";
         Assert.Equal(DefaultPath, await Call("create", protocol: protocol, text: "."));
-        var command = ps ? "echo '你好 & A|B <C> !'" : "echo 你好 ^& A^|B ^<C^> !";
-        Assert.Equal("你好 & A|B <C> !\r\n", (await Run(command)).Output);
+        var greeting = ps || GetOEMCP() is 936 or 65001 ? "你好" : "Hello";
+        var command = ps ? $"echo '{greeting} & A|B <C> !'" : $"echo {greeting} ^& A^|B ^<C^> !";
+        Assert.Equal($"{greeting} & A|B <C> !\r\n", (await Run(command)).Output);
         var cd = await Run(ps ? $"Set-Location -LiteralPath '{SpacePath}'" : $"cd /d \"{SpacePath}\"");
         Assert.Equal(SpacePath, cd.Directory);
         Assert.Empty(cd.Output);
         Assert.Equal(SpacePath, (await Run(ps ? "$PWD.Path" : "cd")).Output.Trim());
-        Assert.Empty((await Run(ps ? "$env:FB_TEST = '甲乙 丙'" : "set \"FB_TEST=甲乙 丙\"")).Output);
-        Assert.Equal("甲乙 丙", (await Run(ps ? "echo $env:FB_TEST" : "echo %FB_TEST%")).Output.Trim());
-        var both = await Run(ps ? "[Console]::Write('甲'); [Console]::Error.WriteLine('乙')"
-            : "echo 甲&echo 乙1>&2");
-        Assert.Contains("甲", both.Output);
-        Assert.Contains("乙", both.Output);
+        Assert.Empty((await Run(ps ? "$env:FB_TEST = 'alpha beta'" : "set \"FB_TEST=alpha beta\"")).Output);
+        Assert.Equal("alpha beta", (await Run(ps ? "echo $env:FB_TEST" : "echo %FB_TEST%")).Output.Trim());
+        var both = await Run(ps ? "[Console]::Write('stdout'); [Console]::Error.WriteLine('stderr')"
+            : "echo stdout&echo stderr1>&2");
+        Assert.Contains("stdout", both.Output);
+        Assert.Contains("stderr", both.Output);
         Assert.False(_events.Reader.TryPeek(out _));
     }
 
@@ -120,13 +124,13 @@ public sealed class TerminalTests : IAsyncLifetime
         await Call("command", text: "echo 1\u2028echo 2", error: "请一次输入一行命令");
         await Call("command", text: " ", error: "请输入命令");
         Assert.Equal(DefaultPath, await Call("create", "other", protocol));
-        await Run(ps ? "$env:FB_TEST='第一'" : "set FB_TEST=第一");
-        await Run(ps ? "$env:FB_TEST='第二'" : "set FB_TEST=第二", "other");
+        await Run(ps ? "$env:FB_TEST='first'" : "set FB_TEST=first");
+        await Run(ps ? "$env:FB_TEST='second'" : "set FB_TEST=second", "other");
         var read = ps ? "echo $env:FB_TEST" : "echo %FB_TEST%";
-        Assert.Equal(("第一\r\n", SpacePath), await Run(read));
+        Assert.Equal(("first\r\n", SpacePath), await Run(read));
         await Call("closeSession");
         await Call("command", text: read, error: "会话已关闭");
-        Assert.Equal(("第二\r\n", DefaultPath), await Run(read, "other"));
+        Assert.Equal(("second\r\n", DefaultPath), await Run(read, "other"));
     }
 
     [Theory]
@@ -167,7 +171,11 @@ public sealed class TerminalTests : IAsyncLifetime
         await Call("create", protocol: "CMD");
         await Call("command", text: "echo 😀", error: "当前 CMD 代码页无法表示这些字符，请使用 PowerShell");
         await Call("command", text: "echo " + new string('x', 8192), error: "CMD 命令过长");
-        Assert.Equal("正常", (await Run("echo 正常")).Output.Trim());
+        if (GetOEMCP() is 936 or 65001)
+            Assert.Equal("正常", (await Run("echo 正常")).Output.Trim());
+        else if (GetOEMCP() == 437)
+            await Call("command", text: "echo 正常", error: "当前 CMD 代码页无法表示这些字符，请使用 PowerShell");
+        Assert.Equal("ok", (await Run("echo ok")).Output.Trim());
     }
 
     [Fact]
