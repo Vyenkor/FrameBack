@@ -34,7 +34,7 @@ function Assert-AuthenticodePublisher {
         throw "Authenticode validation failed for '$Path': $($signature.Status) $($signature.StatusMessage)"
     }
     if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch [regex]::Escape($Publisher)) {
-        throw "Unexpected Authenticode publisher for '$Path': $($signature.SignerCertificate.Subject)"
+        throw "Expected Authenticode publisher '$Publisher' for '$Path'"
     }
 }
 
@@ -109,7 +109,7 @@ Get-OrDownloadSignedFile -Path $runtimePath -Uri $runtimeUri -Publisher 'Microso
 if (!$BundleWebView2 -and (Get-Item -LiteralPath $runtimePath).Length -gt 10MB) { throw 'Unexpected WebView2 bootstrapper size.' }
 if ($BundleWebView2 -and (Get-Item -LiteralPath $runtimePath).Length -lt 100MB) { throw 'The WebView2 file is too small for the offline Evergreen Standalone Installer; verify the Microsoft download link and cache.' }
 
-$isccCommand = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
+$isccCommand = if ($env:GITHUB_ACTIONS -ne 'true') { Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue }
 if ($isccCommand) {
     $isccPath = $isccCommand.Source
 } else {
@@ -128,7 +128,7 @@ if ($isccCommand) {
 
 $compilerSignature = Get-AuthenticodeSignature -LiteralPath $isccPath
 if ($compilerSignature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $compilerSignature.SignerCertificate.Subject -notmatch 'Pyrsys B\.V\.') {
-    throw "ISCC.exe signature check failed: $($compilerSignature.Status), $($compilerSignature.SignerCertificate.Subject)"
+    throw "ISCC.exe signature check failed for '$isccPath': $($compilerSignature.Status)"
 }
 $env:FRAMEBACK_VERSION = $Version
 $env:FRAMEBACK_PUBLISH_DIR = $publishDir

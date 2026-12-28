@@ -12,13 +12,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - name: Check version and source
@@ -30,8 +30,6 @@ jobs:
           "VERSION=$version" >> $env:GITHUB_ENV
       - name: Build and verify installer
         run: |
-          # Use the signed compiler downloaded by the build script, independent of the runner image.
-          $env:PATH = ($env:PATH.Split(';') | Where-Object { $_ -notmatch 'Inno Setup' }) -join ';'
           ./installer/Build-FrameBack.ps1 -Version $env:VERSION
           ./installer/Verify-FrameBackPackage.ps1 -Version $env:VERSION
       - name: Test frontend
@@ -39,7 +37,7 @@ jobs:
         run: npm test
       - name: Test desktop and communication
         run: dotnet test FrameBack.slnx -c Release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: FrameBack-x64
           path: |
@@ -55,7 +53,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: FrameBack-x64
       - name: Publish verified installer

@@ -50,6 +50,7 @@ $checks = [ordered]@{
     'WebView2 standalone package is downloaded from Microsoft, signature checked, and size checked' = $build.Contains('go.microsoft.com/fwlink/?LinkId=2124701') -and $build.Contains("'Microsoft Corporation'") -and $build.Contains('-lt 100MB')
     'Standard setup uses the signed bootstrapper' = $build.Contains('LinkId=2124703') -and $build.Contains('-gt 10MB') -and $verify.Contains('-gt 60MB')
     'No Agent folder in release' = $build.Contains('Assert-FrameBackPublishTree') -and $verify.Contains('Assert-FrameBackPublishTree') -and $iss.Contains('Excludes: "Agent,')
+    'Actions uses the pinned compiler' = $build.Contains("GITHUB_ACTIONS -ne 'true'")
     'Inno Setup package is version-pinned and signature checked' = $build.Contains('innosetup-7.1.1-x64.exe') -and $build.Contains("'Pyrsys B.V.'")
     'Inno Setup extraction is silent and scoped to artifacts' = $build.Contains('/PORTABLE=1 /SILENT /CURRENTUSER') -and $build.Contains('/DIR=') -and $build.Contains('$toolDir = Join-Path $artifactRoot') -and $build.Contains('InnoSetup-7.1.1-x64')
     'Installer uses the supplied FrameBack icon' = $iss.Contains('SetupIconFile={#IconPath}')
