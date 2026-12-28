@@ -119,3 +119,11 @@ if ((Test-Path -LiteralPath $isccPath) -and (Test-Path -LiteralPath $runtimePath
         [IO.Directory]::Delete($scratch.FullName)
     }
 }
+
+$workflow = Get-Content -LiteralPath (Join-Path $repoRoot '.github/workflows/windows.yml') -Raw
+foreach ($required in 'workflow_dispatch:', 'Build-FrameBack.ps1', 'Verify-FrameBackPackage.ps1',
+    'npm test', 'dotnet test', 'needs: package', "github.event_name == 'push' && github.ref_type == 'tag'",
+    'sha256sum', '--verify-tag', 'gh release create') {
+    if (!$workflow.Contains($required)) { throw "Missing release step: $required" }
+}
+Write-Output 'PASS: Release requires a version tag and verified package'

@@ -1,0 +1,67 @@
+name: Windows x64
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check version and source
+        run: |
+          $version = ([xml](Get-Content FrameBack.Desktop/FrameBack.Desktop.csproj -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $version -ne (Get-Content web/package.json -Raw | ConvertFrom-Json).version) { throw 'Version mismatch' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -cne "v$version") { throw 'Unexpected tag' }
+          if (Test-Path Agent,AGENTS.md | Where-Object { $_ }) { throw 'Local files in release source' }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build and verify installer
+        run: |
+          # Use the signed compiler downloaded by the build script, independent of the runner image.
+          $env:PATH = ($env:PATH.Split(';') | Where-Object { $_ -notmatch 'Inno Setup' }) -join ';'
+          ./installer/Build-FrameBack.ps1 -Version $env:VERSION
+          ./installer/Verify-FrameBackPackage.ps1 -Version $env:VERSION
+      - name: Test frontend
+        working-directory: web
+        run: npm test
+      - name: Test desktop and communication
+        run: dotnet test FrameBack.slnx -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrameBack-x64
+          path: |
+            release/FrameBack-*-x64-Setup.exe
+            release/FrameBack-*-x64-Setup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrameBack-x64
+      - name: Publish verified installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="FrameBack-${GITHUB_REF_NAME#v}-x64-Setup.exe"
+          test "$(sha256sum "$file")" = "$(tr -d '\r' < "$file.sha256")"
+          gh release create "$GITHUB_REF_NAME" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "FrameBack ${GITHUB_REF_NAME#v}"

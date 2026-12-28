@@ -78,3 +78,9 @@ pwsh -NoProfile -File .\Test-FrameBack.ps1 -Offline -BuildInstaller -InstallCycl
 自动化测试只访问本机回环地址，读取系统串口清单，并在 Windows 设备命名空间确认端口不存在后检验打开失败。测试不会打开清单中的设备。串口对端工具只在显式传入端口和日志路径后打开指定串口，独立于桌面应用和安装包。
 
 产品边界见 [MVP 产品设计](./FrameBack-MVP产品设计.md)，界面以 [DESIGN.md](./DESIGN.md) 和 完整工作区内的 FrameBack-Graphite.html 为准。实现参照微软的 [WebView2 本地内容](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/working-with-local-content)、[安全建议](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)及[运行时分发](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)说明。
+
+## GitHub 自动打包
+
+在 Actions 中选择 Windows x64，点击 Run workflow 即可试打包。完成后在该次运行的 Artifacts 下载 FrameBack-x64。手动运行不会发布。
+
+正式发布时，同步桌面端、前端和安装脚本版本。从公开 main 的干净提交推送对应的 v主版本.次版本.修订号 标签。工作流校验标签、构建安装包并运行前端和 .NET 测试。通过后复核 SHA-256 并创建 GitHub Release。原型对照、隔离安装和实机串口验收在本地进行。
