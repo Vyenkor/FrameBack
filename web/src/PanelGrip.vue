@@ -28,7 +28,7 @@ function startDrag(e: PointerEvent) {
 function gripKey(event: KeyboardEvent) {
   const step = props.reverse ? -20 : 20
   const values: Record<string, number> = {
-    ArrowUp: height.value - step, ArrowDown: height.value + step, Home: props.min, End: props.max
+    ArrowUp: height.value - step, ArrowDown: height.value + step, Home: props.initial, End: props.max
   }
   if (Object.hasOwn(values, event.key)) { event.preventDefault(); resize(values[event.key]) }
 }
