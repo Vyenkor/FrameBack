@@ -106,7 +106,7 @@ async function run() {
   assert.equal((await box('.brand img')).width,119)
   assert.equal((await box('.lockup')).width,28)
   assert.equal(await styleMs('.lockup','transitionDuration'),200)
-  assert.equal(await styleMs('.side>span','transitionDuration'),55)
+  assert.equal(await styleMs('.sideGroupToggle','transitionDuration'),55)
   assert.equal(await p.inputValue('#raw'),'01 02 03 04')
   await p.locator('#options').press('Enter')
   await p.waitForSelector('#settings.open')

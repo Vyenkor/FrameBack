@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
@@ -22,9 +22,22 @@ const shell = computed(() => current.value.protocol !== 'home' && !isDevice(curr
 const panel = ref<HTMLElement>()
 const request = ref<InstanceType<typeof RequestPanel>>()
 const topTabs = ref<HTMLElement>()
+const railTabs = ref<HTMLElement>()
 const setup = ref<InstanceType<typeof NewSession>>()
 const maximized = ref(false)
 const compact = ref(preference('sidebar') === 'compact')
+const desktopRail = matchMedia('(min-width: 641px)')
+const wideRail = ref(desktopRail.matches)
+const sessionsOpen = ref(true)
+const animateSessions = ref(false)
+const canFoldSessions = computed(() => wideRail.value && !compact.value)
+const sessionsHidden = computed(() => canFoldSessions.value && !sessionsOpen.value)
+const groupStatus = computed(() => {
+  if (!sessionsHidden.value) return ''
+  const linked = workspace.sessions.filter(s => isDevice(s) && s.generation && !s.closed)
+  return [...new Set(linked.map(tabStatus))].join('，')
+})
+let sessionListScroll = 0
 const toggleName = computed(() => compact.value ? '展开侧边栏' : '折叠侧边栏')
 const sizeName = computed(() => maximized.value ? '还原' : '最大化')
 const options = ref(false)
@@ -46,11 +59,37 @@ document.body.classList.toggle('compact', compact.value)
 function toggle() {
   hideHint()
   options.value = false
+  animateSessions.value = false
   compact.value = !compact.value
   document.body.classList.toggle('expanding', moves.value && !compact.value && innerWidth > 640)
   document.body.classList.toggle('compact', compact.value)
   remember('sidebar', compact.value ? 'compact' : 'full')
   void nextTick(reveal)
+}
+function onRailWidth(event: MediaQueryListEvent) {
+  animateSessions.value = false
+  wideRail.value = event.matches
+}
+function toggleSessions() {
+  if (!canFoldSessions.value) return
+  hideHint()
+  menu.value = undefined
+  const list = railTabs.value
+  if (sessionsOpen.value && list) {
+    sessionListScroll = list.scrollTop
+    if (list.contains(document.activeElement)) focusId('toggleSessions')
+  }
+  animateSessions.value = true
+  sessionsOpen.value = !sessionsOpen.value
+  if (sessionsOpen.value && list) void nextTick(() => { list.scrollTop = sessionListScroll })
+}
+function sessionCreated(session: WorkSession) {
+  animateSessions.value = false
+  sessionsOpen.value = true
+  open(session, 'created')
+}
+function activeRailSession() {
+  return sessionsHidden.value ? undefined : railTabs.value?.querySelector<HTMLButtonElement>('.session.active')
 }
 async function refresh() {
   if (controller) ports.value = await controller.call<string[]>('ports')
@@ -78,13 +117,15 @@ function saveView() {
 }
 async function display(focus: 'rail' | 'header' | 'created') {
   const tab = current.value
-  await flash('.session.active')
+  if (sessionsHidden.value) await nextTick()
+  else await flash('.session.active')
   if (current.value.id !== tab.id) return
   if (panel.value) panel.value.scrollTop = tab.panelScroll
-  const active = document.querySelector<HTMLButtonElement>('.session.active')
+  const active = activeRailSession()
   active?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   const top = reveal()
   if (focus === 'created') focusId(isDevice(tab) ? 'connect' : 'command')
+  else if (focus === 'rail' && sessionsHidden.value) focusId('toggleSessions')
   else (focus === 'rail' ? active : top)?.focus({ preventScroll: true })
 }
 function open(tab: Tab, focus: 'rail' | 'header' | 'created' = 'header') {
@@ -157,6 +198,7 @@ function closePopovers(event: Event) {
   if (!el.closest('#context')) menu.value = undefined
 }
 onMounted(() => {
+  desktopRail.addEventListener('change', onRailWidth)
   document.body.addEventListener('transitionend', e => {
     if (e.target === document.body && e.propertyName === 'grid-template-columns')
       document.body.classList.remove('expanding')
@@ -180,7 +222,8 @@ onMounted(() => {
       if (options.value) { options.value = false; focusId('options') }
       if (menu.value) {
         menu.value = undefined
-        document.querySelector<HTMLButtonElement>('.session.active')?.focus()
+        if (sessionsHidden.value) focusId('toggleSessions')
+        else activeRailSession()?.focus()
       }
     }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && ['w','t'].includes(e.key.toLowerCase())) {
@@ -191,6 +234,7 @@ onMounted(() => {
     }
   })
 })
+onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
 </script>
 
 <template>
@@ -221,18 +265,31 @@ onMounted(() => {
       <button class="exit" aria-label="关闭窗口" data-tip="关闭窗口" @click="controller.call('close')">&#xE8BB;</button>
     </div>
   </header>
-  <aside id="rail">
-    <div class="bar side"><span>会话</span><button class="icon" id="add" aria-label="新建会话" data-tip="新建会话"
-      :disabled="!controller" @click="setup?.show()"><Icon name="plus" /></button></div>
-    <div id="tabs" role="tablist" aria-label="设备会话" aria-orientation="vertical">
-      <button v-for="(s, i) in workspace.sessions" :key="s.id" role="tab" :aria-selected="current.id === s.id"
-        :tabindex="current.id === s.id || (current.protocol === 'home' && !i) ? 0 : -1"
-        class="session" :class="{ active: current.id === s.id }" :data-tab="i"
-        :aria-label="[s.protocol, tabName(s), tabStatus(s)].join('，')" :data-tip="[s.protocol, tabName(s), tabStatus(s)].join('，')"
-        aria-haspopup="menu" @click="open(s, 'rail')" @keydown="tabKeys($event, i)" @contextmenu.prevent="showMenu($event, s)">
-        <Icon :name="glyph[s.protocol]" /><span>{{ compactName(tabName(s)) }}</span>
-        <i class="dot" :class="{ online: isDevice(s) && s.generation }" :aria-label="tabStatus(s)" />
+  <aside id="rail" :class="{ 'session-group-motion': animateSessions }">
+    <div class="bar side">
+      <button id="toggleSessions" class="sideGroupToggle" aria-label="会话" aria-controls="tabs"
+        :aria-expanded="!sessionsHidden" :aria-describedby="groupStatus ? 'sessionGroupStatus' : undefined"
+        :data-tip="groupStatus || undefined" :inert="!canFoldSessions || undefined" @click="toggleSessions">
+        <span>会话</span><Icon name="next" />
+        <i v-if="groupStatus" class="dot online" aria-hidden="true" />
       </button>
+      <span v-if="groupStatus" id="sessionGroupStatus" hidden>{{ groupStatus }}</span>
+      <button class="icon" id="add" aria-label="新建会话" data-tip="新建会话"
+        :disabled="!controller" @click="setup?.show()"><Icon name="plus" /></button>
+    </div>
+    <div class="sideGroupBody" :inert="sessionsHidden || undefined">
+      <div class="sideGroupClip">
+        <div id="tabs" ref="railTabs" role="tablist" aria-label="设备会话" aria-orientation="vertical">
+          <button v-for="(s, i) in workspace.sessions" :key="s.id" role="tab" :aria-selected="current.id === s.id"
+            :tabindex="current.id === s.id || (current.protocol === 'home' && !i) ? 0 : -1"
+            class="session" :class="{ active: current.id === s.id }" :data-tab="i"
+            :aria-label="[s.protocol, tabName(s), tabStatus(s)].join('，')" :data-tip="[s.protocol, tabName(s), tabStatus(s)].join('，')"
+            aria-haspopup="menu" @click="open(s, 'rail')" @keydown="tabKeys($event, i)" @contextmenu.prevent="showMenu($event, s)">
+            <Icon :name="glyph[s.protocol]" /><span>{{ compactName(tabName(s)) }}</span>
+            <i class="dot" :class="{ online: isDevice(s) && s.generation }" :aria-label="tabStatus(s)" />
+          </button>
+        </div>
+      </div>
     </div>
     <button class="icon" id="options" :aria-expanded="options" aria-controls="settings"
       aria-label="设置" data-tip="设置" @click="hideHint(); options = !options"><Icon name="options" /></button>
@@ -246,7 +303,7 @@ onMounted(() => {
     <button id="closeSession" role="menuitem" @click="closeSession(menu.target)"><Icon name="close" />关闭会话</button>
   </div>
   <NewSession v-if="controller" ref="setup" :controller="controller" :sessions="workspace.sessions"
-    :ports="ports" :refresh="refresh" @created="open($event, 'created')" />
+    :ports="ports" :refresh="refresh" @created="sessionCreated" />
   <main ref="panel" :key="current.id" :data-session="current.id">
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">

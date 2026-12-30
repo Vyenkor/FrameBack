@@ -1,0 +1,80 @@
+#sessionTabs .tabClose,
+#rail #add {
+  transition: background 120ms var(--ease), transform 80ms var(--ease), opacity 120ms var(--ease);
+}
+
+@media (hover: hover) {
+  #sessionTabs .tabGroup:not(:hover, :has(:focus-visible)) .tabClose {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 641px) and (hover: hover) {
+  body:not(.compact) #rail .side:not(:hover) #add:not(:focus-visible) {
+    opacity: 0;
+  }
+}
+
+#rail .sideGroupToggle {
+  position: absolute;
+  inset: 0 40px 0 0;
+  height: 32px;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 12px;
+  overflow: clip;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  line-height: 20px;
+  transition: none;
+}
+
+#rail .sideGroupToggle:active:enabled { transform: none; }
+#rail .sideGroupToggle:focus-visible { outline-offset: -3px; }
+.sideGroupToggle > svg { width: 14px; height: 14px; }
+.sideGroupToggle[aria-expanded=true] > svg { rotate: 90deg; }
+.compact #rail .sideGroupToggle { opacity: 0; pointer-events: none; }
+
+.sideGroupBody, .sideGroupClip { display: contents; }
+
+@media (min-width: 641px) {
+  .sideGroupBody {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    container-type: size;
+  }
+
+  .sideGroupBody[inert] { grid-template-rows: minmax(0, 0fr); }
+  .sideGroupClip { display: block; position: relative; min-height: 0; overflow: clip; }
+  /* Keep the scroll viewport stable while its surrounding track is clipped. */
+  .sideGroupClip #tabs { position: absolute; inset: 0 0 auto; height: 100cqh; }
+}
+
+@media (max-width: 640px) {
+  #rail .sideGroupToggle { display: none; }
+}
+
+@media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
+  html:not([data-motion=off], [data-motion=reduce]) #rail .sideGroupToggle {
+    transition: opacity 90ms ease-out 90ms;
+  }
+  html:not([data-motion=off], [data-motion=reduce]) .compact #rail .sideGroupToggle {
+    transition: opacity 55ms ease-out;
+  }
+  html:not([data-motion=off], [data-motion=reduce]) .session-group-motion {
+    --session-group-duration: 160ms;
+  }
+  html:not([data-motion=off], [data-motion=reduce]) .session-group-motion:has(.sideGroupBody[inert]) {
+    --session-group-duration: 120ms;
+  }
+  html:not([data-motion=off], [data-motion=reduce]) .session-group-motion .sideGroupBody {
+    transition: grid-template-rows var(--session-group-duration) var(--ease);
+  }
+  html:not([data-motion=off], [data-motion=reduce]) .session-group-motion .sideGroupToggle > svg {
+    transition: rotate var(--session-group-duration) var(--ease);
+  }
+}
