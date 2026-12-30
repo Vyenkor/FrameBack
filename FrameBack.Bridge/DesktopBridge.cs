@@ -4,14 +4,33 @@ using FrameBack.Transport;
 namespace FrameBack.Bridge;
 
 /// <summary>One instance per WebView, one independent link and preview per session.</summary>
-public sealed class DesktopBridge(Action<string> post, Action<string> window,
-    Func<string, Task<string?>>? browseDirectory = null) : IAsyncDisposable
+public sealed class DesktopBridge : IAsyncDisposable
 {
+    private readonly Action<string> post;
+    private readonly Action<string> window;
+    private readonly Func<string, Task<string?>>? browseDirectory;
+    private readonly Func<Endpoint, Action<LinkEvent>, CancellationToken, Task<Link>> openLink;
     private readonly object _gate = new();
     private readonly Dictionary<string, Session> _sessions = [];
     private readonly Dictionary<string, TerminalSession> _terminals = [];
     private long _lastId;
     private bool _disposed;
+
+    public DesktopBridge(Action<string> post, Action<string> window,
+        Func<string, Task<string?>>? browseDirectory = null)
+        : this(post, window, browseDirectory, null)
+    {
+    }
+
+    internal DesktopBridge(Action<string> post, Action<string> window,
+        Func<string, Task<string?>>? browseDirectory,
+        Func<Endpoint, Action<LinkEvent>, CancellationToken, Task<Link>>? openLink)
+    {
+        this.post = post;
+        this.window = window;
+        this.browseDirectory = browseDirectory;
+        this.openLink = openLink ?? ((endpoint, publish, token) => Link.OpenAsync(endpoint, publish, token));
+    }
 
     // post only enqueues on the UI thread. Never wait on WebView from a link callback.
     public async Task DispatchAsync(string source, string json)
@@ -186,7 +205,7 @@ public sealed class DesktopBridge(Action<string> post, Action<string> window,
         Link opened;
         try
         {
-            opened = await Link.OpenAsync(cmd.Endpoint!, data =>
+            opened = await openLink(cmd.Endpoint!, data =>
             {
                 lock (_gate)
                 {
