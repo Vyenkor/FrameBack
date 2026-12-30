@@ -28,6 +28,23 @@ try {
   await p.waitForSelector('#linkError:visible')
   assert.ok(!first.destroyed)
   await p.fill('#port',String(b.port))
+  await p.evaluate(() => {
+    const port = window.chrome.webview
+    const original = port.postMessage.bind(port)
+    port.postMessage = message => {
+      if (message.action === 'disconnect') {
+        port.postMessage = original
+        throw new Error('断开连接失败')
+      }
+      return original(message)
+    }
+  })
+  await p.click('#applyLink')
+  await p.waitForSelector('#linkError:visible')
+  assert.ok(await p.isVisible('#linkCard'))
+  assert.equal(await p.innerText('#linkError'),'断开连接失败')
+  assert.equal(await p.innerText('#editLink'),'127.0.0.1:'+a.port)
+  assert.equal(await p.inputValue('#port'),String(b.port))
   const second=once(b.server,'connection')
   await p.click('#applyLink')
   const [socket]=await second
