@@ -54,10 +54,11 @@ describe('session-scoped table state', () => {
     const b = {} as Session
     const state = getMessageTableState(a)
     state.filters[0] = '12:30'
+    state.metricsOpen = true
     state.comparing = true
     state.picked.push(1)
     expect(getMessageTableState(a)).toBe(state)
-    expect(getMessageTableState(b)).toEqual({ raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] })
+    expect(getMessageTableState(b)).toEqual({ metricsOpen:false, raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] })
   })
 })
 

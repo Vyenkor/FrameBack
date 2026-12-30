@@ -5,7 +5,7 @@ import type { Session } from './model'
 
 export type MessageFilters = [time: string, direction: string, hex: string]
 export type ByteDiff = { offsets: number[], length: number }
-export type MessageTableState = { raw:boolean, search:string, fc:string, outcome:string, filters: MessageFilters, comparing: boolean, picked: number[] }
+export type MessageTableState = { metricsOpen:boolean, raw:boolean, search:string, fc:string, outcome:string, filters: MessageFilters, comparing: boolean, picked: number[] }
 
 const widths: [number | null, number | null] = reactive([null, null])
 const sessionStates = new WeakMap<Session, MessageTableState>()
@@ -15,7 +15,7 @@ const minimums = [102, 76] as const
 export function getMessageTableState(session: Session): MessageTableState {
   let state = sessionStates.get(session)
   if (!state) {
-    state = { raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] }
+    state = { metricsOpen:false, raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] }
     sessionStates.set(session, state)
   }
   return state

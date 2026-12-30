@@ -12,7 +12,7 @@ const rows = source.map(row => {
   return { ...row, size:x+'-'+y, scale, mode:ids.join('-') }
 })
 const serial = JSON.parse(await fs.readFile(path.join(evidence,'tcp-peer-and-app.json'),'utf8')).ports
-const cases = serial.length ? 64 : 59
+const cases = serial.length ? 65 : 60
 const modes = [...new Set(rows.map(row=>row.mode))]
 assert.equal(modes.length,cases)
 for (const [w,h,scale] of layouts)

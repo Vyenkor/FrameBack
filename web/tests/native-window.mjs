@@ -55,7 +55,7 @@ try {
   await p.locator('#records .empty').click()
   await p.keyboard.press('Control+a')
   assert.equal(await p.evaluate(()=>getSelection().toString()),'')
-  for (const selector of ['.side span','#metrics h2','#linkCard label','#streamTools button','#head .th','.empty']) {
+  for (const selector of ['.side span','#streamTools h2','#linkCard label','#streamTools button','#head .th','.empty']) {
     assert.equal(await p.locator(selector).first().evaluate(el=>getComputedStyle(el).userSelect),'none',selector)
   }
   for (const selector of ['#ip','#port','#raw']) {
