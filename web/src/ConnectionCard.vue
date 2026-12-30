@@ -46,15 +46,24 @@ function toggle(event: ToggleEvent) {
   } else props.s.issue = null
 }
 async function apply() {
-  const s = props.s, next = draft.value
+  const s = props.s, next = { ...draft.value }
   if (!expanded.value || s.busy || locked.value) return
   s.issue = validate(s.protocol, next)
   if (s.issue) { focusId(s.issue.key); return }
-  card.value?.hidePopover()
+  changed.value = false
   if (s.generation) {
     await props.controller.connect(s)
-    if (!card.value || s.generation || s.closed || s.linkError) return
+    if (!card.value || s.closed) return
+    if (s.generation || s.linkError) {
+      if (s.linkError) {
+        if (!card.value.matches(':popover-open')) card.value.showPopover()
+        draft.value = next
+        changed.value = false
+      }
+      return
+    }
   }
+  card.value?.hidePopover()
   Object.assign(s.params, next)
   await connect()
 }
