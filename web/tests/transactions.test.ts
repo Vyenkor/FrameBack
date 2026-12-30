@@ -22,6 +22,11 @@ it('decodes only complete matched data across reads, retaining the actual chunks
   expect(registers(t,true).at(-1)?.value).toBe(-1)
   t.format='Float'
   expect(registers(t,true)).toEqual([{addr:16,value:1},{addr:18,value:'—'}])
+  t.format='U32'
+  expect(registers(t,true)[0].value).toBe(1065353216)
+  t.order='WS'
+  expect(registers(t,true)[0].value).toBe(16256)
+  t.order='BE'
   t.format='HEX'
   expect(registers(t,true)[0].value).toBe('0x3F80')
   t.format='BIN'

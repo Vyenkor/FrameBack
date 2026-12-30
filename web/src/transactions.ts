@@ -1,7 +1,12 @@
 import type { LinkEvent } from './bridge'
 import { functions, type Session } from './model'
+import { dataTypes, decodeValue, registerWidth, type ByteOrder } from './dataTypes'
 
-export const formats = {U16:'无符号', I16:'有符号', HEX:'十六进制', BIN:'二进制', Float:'浮点'}
+export const formats = {
+  U16: dataTypes.U16, I16: dataTypes.I16, U32: dataTypes.U32, I32: dataTypes.I32,
+  U64: dataTypes.U64, I64: dataTypes.I64, Float: dataTypes.Float, F64: dataTypes.F64,
+  HEX: dataTypes.HEX, BIN: dataTypes.BIN
+} as const
 type Format = keyof typeof formats
 export interface Round {
   id:number
@@ -16,6 +21,7 @@ export interface Round {
   response?:string
   open:boolean
   format:Format
+  order?:ByteOrder
 }
 
 export const code = (n:number) => n.toString(16).padStart(2,'0').toUpperCase()
@@ -55,7 +61,7 @@ function decode(t:Round, data:number[], tcp:boolean) {
 export function appendEvent(s:Session, r:LinkEvent) {
   let t = s.rounds.at(-1)
   if (!t || t.state!=='等待' || r.type==='tx') {
-    s.rounds.push({id:s.rounds.length+1,time:r.time,indices:[],state:r.type==='rx'?'接收':'等待',format:'U16',open:false})
+    s.rounds.push({id:s.rounds.length+1,time:r.time,indices:[],state:r.type==='rx'?'接收':'等待',format:'U16',order:'BE',open:false})
     t = s.rounds.at(-1)!
     if (r.type==='tx') decode(t,bytes(r.hex),s.protocol==='TCP')
   }
@@ -73,13 +79,11 @@ export function registers(t:Round, tcp:boolean) {
   if (!t.response || t.state!=='正常' || !t.qty || t.addr==null || (t.fn!==3 && t.fn!==4)) return []
   const data = bytes(t.response), start = tcp ? 9 : 3
   if (data[start-1]!==t.qty*2 || data.length!==start+t.qty*2+(tcp?0:2)) return []
-  const view = new DataView(Uint8Array.from(data).buffer,start)
   const out = []
-  for (let i=0;i<t.qty;i+=t.format==='Float'?2:1) {
-    const n = view.getUint16(i*2)
-    const value = t.format==='I16'?view.getInt16(i*2):t.format==='HEX'?'0x'+code(n).padStart(4,'0'):
-      t.format==='BIN'?n.toString(2).padStart(16,'0'):t.format==='Float'?
-        (i+1<t.qty?Number(view.getFloat32(i*2).toPrecision(7)):'—'):n
+  const width = registerWidth(t.format)
+  for (let i=0;i<t.qty;i+=width) {
+    const complete = i + width <= t.qty
+    const value = complete ? decodeValue(data.slice(start+i*2,start+(i+width)*2),t.format,t.order ?? 'BE') : '—'
     out.push({addr:t.addr+i,value})
   }
   return out
