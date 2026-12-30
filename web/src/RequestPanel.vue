@@ -116,6 +116,11 @@ function restoreSelection() {
 }
 onMounted(restoreSelection)
 onBeforeUnmount(saveSelection)
+const modes = [
+  { id: 2, name: '原始十六进制' },
+  { id: 0, name: '读取' },
+  { id: 1, name: '写入' },
+]
 const mode = computed(() => !s.assisted ? 2 : s.write ? 1 : 0)
 const changed = ref<number[]>([])
 // Keep unchanged byte runs in one text node so the font shapes them as in the reference.
@@ -145,7 +150,11 @@ watch(() => s.frame, hex => {
   previous = bytes
   field = undefined
 })
-async function editor(index: number) {
+function stepMode(index: number, direction: number) {
+  const next = (index + direction + modes.length) % modes.length
+  return editor(modes[next].id)
+}
+async function editor(id: number) {
   if (pending.value) return
   hideNotice()
   saveSelection()
@@ -153,8 +162,8 @@ async function editor(index: number) {
   previous = []
   field = undefined
   changed.value = []
-  s.assisted = index !== 2
-  if (s.assisted) s.write = index === 1
+  s.assisted = id !== 2
+  if (s.assisted) s.write = id === 1
   s.editingHex = false
   void props.controller.validateDraft(s)
   await nextTick()
@@ -219,9 +228,10 @@ function send() {
       :min="56" :max="360" :initial="64" reverse />
     <div class="bar">
       <FoldButton :disabled="scheduled" v-model="s.folded.request" name="发送区" />
-      <div class="segment" @keydown.left.prevent="editor((mode+2)%3)" @keydown.right.prevent="editor((mode+1)%3)">
-        <button v-for="(name,i) in ['读取','写入','原始十六进制']" :key="name" :data-mode="i"
-          :aria-pressed="mode === i" :class="{chosen: mode === i}" :disabled="pending" @click="editor(i)">{{ name }}</button>
+      <div class="segment">
+        <button v-for="({ id, name }, i) in modes" :key="id" :data-mode="id"
+          :aria-pressed="mode === id" :class="{chosen: mode === id}" :disabled="pending" @click="editor(id)"
+          @keydown.left.prevent="stepMode(i,-1)" @keydown.right.prevent="stepMode(i,1)">{{ name }}</button>
       </div>
       <div class="tools">
         <button id="convert" class="lite" aria-label="转换" data-tip="转换" :disabled="scheduled" @click="tools('convert')">

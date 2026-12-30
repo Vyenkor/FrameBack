@@ -159,6 +159,15 @@ export async function compactReference(page) {
   await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
   await page.addStyleTag({ path: path.join(root, 'web/src/message-tools.css') })
   await page.evaluate(() => {
+    // The reference rebuilds the mode buttons whenever the editor changes.
+    const request = document.querySelector('#request')
+    const rawFirst = () => {
+      const raw = request.querySelector('[data-mode="2"]')
+      if (raw?.previousElementSibling) raw.parentElement.prepend(raw)
+    }
+    new MutationObserver(rawFirst).observe(request, { childList:true })
+    rawFirst()
+
     const totals = document.querySelector('#metrics')
     const tools = document.querySelector('#streamTools')
     const drawer = document.createElement('div')
