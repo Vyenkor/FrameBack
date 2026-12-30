@@ -19,7 +19,7 @@ export interface Round {
 }
 
 export const code = (n:number) => n.toString(16).padStart(2,'0').toUpperCase()
-export const fnName = (n:number) => functions[n-1] || '自定义'
+export const fnName = (n:number) => functions[n] || '自定义'
 export const locationText = (t:Round) => t.addr == null ? '—' :
   '地址 '+t.addr+'　'+(t.qty != null ? '数量 '+t.qty : '写入 '+t.value)
 export const direction = (r:LinkEvent) => ({tx:'TX',rx:'RX',timeout:'超时',failed:'发送失败',closed:'断开'})[r.type]
@@ -39,12 +39,16 @@ export function hasCRC(data:number[]) {
 function decode(t:Round, data:number[], tcp:boolean) {
   const i = tcp ? 7 : 1
   t.fn = data[i]
-  if (!t.fn || t.fn>6) return
-  if (tcp ? data.length!==12 || data[2] || data[3] || data[4] || data[5]!==6
-          : data.length!==8 || !hasCRC(data)) return
+  if (!t.fn || (t.fn>6 && t.fn!==15 && t.fn!==16)) return
+  const minimum = tcp ? 12 : 8
+  if (data.length < minimum) return
+  if (tcp) {
+    if (data[2] || data[3] || data.length !== 6 + data[4]*256 + data[5]) return
+  } else if (!hasCRC(data)) return
   t.addr = data[i+1]*256+data[i+2]
   const word = data[i+3]*256+data[i+4]
   if (t.fn<=4) t.qty = word
+  else if (t.fn===15 || t.fn===16) t.qty = word
   else t.value = t.fn===5 && (word===65280 || !word) ? (word ? '开':'关') : word
 }
 

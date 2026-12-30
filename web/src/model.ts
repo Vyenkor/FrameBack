@@ -4,7 +4,10 @@ import { getMessageTableState, matchesRound } from './messageTable'
 import { beginSeries, finishRound, recordSeriesWrite, running, stopSeries, type Series } from './series'
 
 export type Protocol = 'TCP' | 'RTU'
-export const functions = ['读线圈', '读离散输入', '读保持寄存器', '读输入寄存器', '写单个线圈', '写单个保持寄存器']
+export const functions: Record<number, string> = {
+  1: '读线圈', 2: '读离散输入', 3: '读保持寄存器', 4: '读输入寄存器',
+  5: '写单个线圈', 6: '写单个保持寄存器', 15: '写多个线圈', 16: '写多个保持寄存器'
+}
 export type Connection = ReturnType<typeof parameters>
 export type ConnectionKey = keyof Connection
 export const parameters = (sessionCount = 0) => ({

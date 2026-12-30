@@ -29,7 +29,7 @@ const volume = computed(()=>s.rows.reduce((a,r)=>{
   if (r.type==='tx'||r.type==='rx') a[r.type]+=size(r)
   return a
 },{tx:0,rx:0}))
-const codes = computed(()=>[...new Set([1,2,3,4,5,6,...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
+const codes = computed(()=>[...new Set([1,2,3,4,5,6,15,16,...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
 const matches = (t:Round,row:LinkEvent) => matchesRound(state,t,row)
 const visibleRounds = computed(()=>filtered.value?s.rounds.filter(t=>t.indices.some(i=>matches(t,s.rows[i]))):s.rounds)
 const visibleRows = computed(()=>visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))

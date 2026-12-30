@@ -87,15 +87,18 @@ type Key = Exclude<keyof FrameFields, 'tid'>
 type Field = [Key, string, number, [string, string][]?]
 const fields = computed<Field[]>(() => {
   const codes: [string, string][] = []
-  functions.forEach((title, index) => {
-    if ((index >= 4) === s.write) codes.push([String(index + 1), '0' + (index + 1) + ' ' + title])
+  Object.entries(functions).forEach(([value, title]) => {
+    const n = Number(value)
+    if ((n >= 5) === s.write) codes.push([value, n.toString(16).padStart(2, '0').toUpperCase() + ' ' + title])
   })
+  const multiple = form.value.fn === '15' || form.value.fn === '16'
   return [
     s.protocol === 'TCP' ? ['unit', '单元标识', 80] : ['station', '站号', 70],
     ['fn', '功能码', 166, codes],
     ['addr', s.write ? '地址' : '起始地址', 152],
     !s.write ? ['qty', '数量', 104] : form.value.fn === '5'
       ? ['coil', '线圈状态', 104, [['', '请选择'], ['1', '开'], ['0', '关']]]
+      : multiple ? ['value', form.value.fn === '15' ? '线圈值' : '寄存器值', 190]
       : ['value', '寄存器值', 104],
   ]
 })
@@ -248,6 +251,7 @@ function send() {
             <option v-for="[v, label] in list" :key="v" :value="v">{{ label }}</option>
           </select>
           <input v-else :id="key" autocomplete="off" :disabled="pending" :value="form[key]"
+            :placeholder="key === 'value' && (form.fn === '15' || form.fn === '16') ? '用逗号分隔' : undefined"
             :aria-invalid="s.invalid === key || undefined" @input="editField(key, $event)">
         </label>
       </div>
