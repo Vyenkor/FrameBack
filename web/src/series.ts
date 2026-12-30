@@ -32,6 +32,7 @@ export function seriesText(s: Session): string {
 
 export function seriesIssue(s: Session, ms: number, times: number) {
   if (!s.generation || s.closed || s.disconnecting) return s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
+  if (s.monitor.running) return '变量监控运行中'
   if (locked(s)) return '等待回复'
   if (s.validating) return '正在校验报文'
   if (!s.preview?.length || s.error) return s.assisted ? '请修正辅助组帧参数' : s.error || '请输入十六进制报文'

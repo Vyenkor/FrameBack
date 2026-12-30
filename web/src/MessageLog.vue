@@ -2,12 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { LinkEvent } from './bridge'
 import { parseHex } from './conversion'
-import type { Session } from './model'
+import type { Controller, Session } from './model'
 import { getColumnWidths, getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resetColumnWidths, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ s: Session, timerText: string, running: boolean }>()
+const props = defineProps<{ s: Session, timerText: string, running: boolean, controller: Controller }>()
 const emit = defineEmits<{ reuse: [hex: string], notice: [text: string, undo?: () => void] }>()
 const s = props.s
 const state = reactive(getMessageTableState(s))
@@ -15,9 +15,10 @@ const records = ref<HTMLElement>()
 const grid = ref<HTMLElement>()
 import RoundRow from './RoundRow.vue'
 import WireBytes from './WireBytes.vue'
+import MonitorTable from './MonitorTable.vue'
 import { code, fnName, size, csv, metrics, type Round } from './transactions'
 import { minimum, roundWidths, roundLayout, changeRoundWidth } from './columnLayout'
-const raw = computed(()=>state.raw || state.comparing)
+const raw = computed(()=>(state.raw || state.comparing) && !state.monitor)
 const filtered = computed(()=>!!(state.search || state.fc || state.outcome || state.filters.some(Boolean)))
 const stats = computed(()=>metrics(s.rounds))
 const last = computed(()=>s.rounds.at(-1)?.state)
@@ -43,6 +44,13 @@ watch(()=>[state.fc,state.outcome,state.search,...state.filters,s.rows.length],(
 })
 function view(frames:boolean) {
   state.raw=frames
+  state.monitor=false
+  state.comparing=false
+  state.picked=[]
+  closeFilter()
+}
+function showMonitor() {
+  state.monitor=true
   state.comparing=false
   state.picked=[]
   closeFilter()
@@ -344,7 +352,8 @@ onBeforeUnmount(() => {
     </div>
     <div id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</div>
     <div id="streamTools">
-      <div class="segment"><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button></div>
+      <div class="segment"><button id="transactions" :aria-pressed="!raw&&!state.monitor" :class="{chosen:!raw&&!state.monitor}" @click="view(false)">事务</button><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button><button id="monitorView" :aria-pressed="state.monitor" :class="{chosen:state.monitor}" @click="showMonitor">变量</button></div>
+      <template v-if="!state.monitor">
       <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
       <select id="resultFilter" v-model="state.outcome" aria-label="结果"><option value="">全部结果</option><option v-for="v in ['正常','异常','超时','失败','等待','回显','接收']" :key="v">{{ v }}</option></select>
       <select id="direction" v-model="state.filters[1]" :hidden="!raw" aria-label="方向"><option value="">方向</option><option value="TX">发送</option><option value="RX">接收</option><option>超时</option><option>发送失败</option></select>
@@ -353,10 +362,11 @@ onBeforeUnmount(() => {
       <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
       <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
       <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
+      </template>
     </div>
     <div id="choose" :hidden="!state.comparing">已选 {{ state.picked.length }} / 2<button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">查看差异</button></div>
-    <div id="grid" ref="grid" :class="{comparing:state.comparing,byRound:!raw}" @scroll="onScroll">
-      <div class="row head" id="head">
+    <div id="grid" ref="grid" :class="{comparing:state.comparing,byRound:!raw&&!state.monitor,monitoring:state.monitor}" @scroll="onScroll">
+      <div v-if="!state.monitor" class="row head" id="head">
         <component :is="raw?'div':'span'" v-for="(label,i) in headers" :key="i" :class="{th:raw||i<5}">
           <button v-if="raw" :data-filter="i" :aria-label="'筛选'+label" :class="{filtered:!!state.filters[i]}" @click="openFilter($event,i)">{{ label }}<Icon name="filter"/></button>
           <label v-else-if="i===2" class="functionFilter"><b>{{ state.fc?code(+state.fc)+' '+fnName(+state.fc):'功能' }}</b><Icon name="filter"/><select id="funcFilter" v-model="state.fc" aria-label="功能码"><option value="">功能</option><option v-for="f in codes" :key="f" :value="String(f)">{{ code(f) }} {{ fnName(f) }}</option></select></label>
@@ -370,7 +380,8 @@ onBeforeUnmount(() => {
         </component>
       </div>
       <div id="records" ref="records" tabindex="0" aria-label="报文记录">
-        <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
+        <MonitorTable v-if="state.monitor" :s="s" :controller="controller" />
+        <div v-else-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
         <template v-else-if="!raw">
           <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :filter="state.filters[1]" @reuse="emit('reuse',$event)"/>
         </template>

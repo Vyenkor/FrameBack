@@ -2,6 +2,7 @@ import { appendEvent, type Round } from './transactions'
 import type { Call, LinkEvent, Status } from './bridge'
 import { getMessageTableState, matchesRound } from './messageTable'
 import { beginSeries, finishRound, recordSeriesWrite, running, stopSeries, type Series } from './series'
+import { handleMonitorEvent, newMonitor, stopMonitor } from './monitor'
 
 export type Protocol = 'TCP' | 'RTU'
 export const functions: Record<number, string> = {
@@ -53,7 +54,8 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
     folded: { request: false },
     connectedAt: 0, height: 64, rawSelection: selection(),
     rounds: [] as Round[], rows: [] as LinkEvent[], tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
-    scroll: 0, panelScroll: 0, follow: true, unread: false
+    scroll: 0, panelScroll: 0, follow: true, unread: false,
+    monitorTid: 1, monitor: newMonitor()
   }
 }
 
@@ -71,7 +73,7 @@ export function linkStatus(s: Session) {
 
 const ready = (s: Session) => !!s.generation && !s.disconnecting && !s.busy && !s.closed &&
   !s.validating && !s.error && !!s.preview?.length
-export const canSend = (s: Session) => !running(s) && ready(s)
+export const canSend = (s: Session) => !running(s) && !s.monitor.running && ready(s)
 export const inputKind = (s: Session): DraftKind => !s.assisted ? (s.autoCRC ? 'crc' : 'raw') : s.editingHex ? 'decode' : 'build'
 export function sendTip(s: Session) {
   if (s.error) return s.error
@@ -90,6 +92,7 @@ export class Controller {
 
   async connect(s: Session) {
     stopSeries(s)
+    stopMonitor(s)
     if (s.opening || s.disconnecting || s.busy || s.closed) return
     s.linkError = ''
     s.openFailed = false
@@ -190,6 +193,7 @@ export class Controller {
     if (s.closed || generation !== s.generation || !generation) return
     if (event.type === 'closed') {
       stopSeries(s)
+      stopMonitor(s)
       s.generation = 0
       s.openFailed = false
       s.linkError = event.note
@@ -220,5 +224,6 @@ export class Controller {
       const validated = this.validateDraft(s)
       void finishRound(s, validated, () => { void this.dispatch(s) })
     }
+    handleMonitorEvent(s, event)
   }
 }

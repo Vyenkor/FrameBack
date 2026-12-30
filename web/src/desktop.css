@@ -50,5 +50,5 @@ header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
 
 /* Leave text selection to editors and copyable troubleshooting data. */
 body{user-select:none}
-input,textarea,#console,#preview,#matrix,.wire code,.regCard,.bad,#records .row[data-row]{user-select:text}
+input,textarea,#console,#preview,#matrix,.wire code,.regCard,.bad,#records .row[data-row],#monitorTable .value{user-select:text}
 #records button,select{user-select:none}

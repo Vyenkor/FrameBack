@@ -28,7 +28,7 @@ declare global {
 }
 
 export type Action = 'create' | 'ports' | 'closeSession' | 'open' | 'disconnect' | 'preview' |
-  'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir'
+  'send' | 'monitorSend' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir'
 export type Call = <T = void>(action: Action, session?: string, args?: object) => Promise<T>
 
 export function connectBridge(port: NativePort, receive: (notice: Exclude<Notice, Response>) => void): Call {

@@ -235,24 +235,45 @@ async function run() {
   assert.ok(await p.isDisabled('#send'))
   await p.click('[data-mode="0"]')
   await ready()
-  for (let fn = 1; fn <= 6; fn++) {
+  const assisted = [1, 2, 3, 4, 5, 6, 15, 16]
+  for (const fn of assisted) {
     if (fn === 5) await p.click('[data-mode="1"]')
     await p.selectOption('#fn', String(fn))
     await p.fill('#unit', '1')
     await p.fill('#addr', '0')
     if (fn === 5) await p.selectOption('#coil', '1')
     if (fn === 6) await p.fill('#value', '99')
+    if (fn === 15) await p.fill('#value', '1,0,1')
+    if (fn === 16) await p.fill('#value', '1,2')
     if (fn < 5) await p.fill('#qty', '2')
     await ready()
     const request = await value('frame')
-    assert.equal(request, '00 0' + (fn+1) + ' 00 00 00 06 01 0' + fn + ' 00 00 ' + (fn < 5 ? '00 02' : fn === 5 ? 'FF 00' : '00 63'))
-    if (fn >= 5) await commandWithWrite(a, request)
-    else {
-      const response = '00 0' + (fn+1) + ' 00 00 00 ' + (fn < 3 ? '04 01 0' + fn + ' 01 03' : '07 01 0' + fn + ' 04 00 0C 00 01')
+    const tid = '00 0' + (assisted.indexOf(fn) + 2)
+    const expected = {
+      1: '00 02 00 00 00 06 01 01 00 00 00 02',
+      2: '00 03 00 00 00 06 01 02 00 00 00 02',
+      3: '00 04 00 00 00 06 01 03 00 00 00 02',
+      4: '00 05 00 00 00 06 01 04 00 00 00 02',
+      5: '00 06 00 00 00 06 01 05 00 00 FF 00',
+      6: '00 07 00 00 00 06 01 06 00 00 00 63',
+      15: '00 08 00 00 00 08 01 0F 00 00 00 03 01 05',
+      16: '00 09 00 00 00 0B 01 10 00 00 00 02 04 00 01 00 02'
+    }
+    assert.equal(request, expected[fn])
+    if (fn >= 5) {
+      const response = fn === 15 ? '00 08 00 00 00 06 01 0F 00 00 00 03' :
+        fn === 16 ? '00 09 00 00 00 06 01 10 00 00 00 02' : request
+      await clickSend()
+      await a.expect(request)
+      a.send(response)
+      await ready()
+      assert.equal(await status(), '正常')
+    } else {
+      const response = tid + ' 00 00 00 ' + (fn < 3 ? '04 01 0' + fn + ' 01 03' : '07 01 0' + fn + ' 04 00 0C 00 01')
       await command(a, request, response)
     }
   }
-  checks.push('six assisted requests, HEX/field synchronization, manual transaction and independent write draft')
+  checks.push('eight assisted requests, HEX/field synchronization, manual transaction and independent write draft')
   await p.click('[data-mode="0"]')
   await p.selectOption('#fn', '3')
   await ready()

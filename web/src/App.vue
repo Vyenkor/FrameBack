@@ -3,9 +3,10 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
-import { Controller, compactName, describe } from './model'
+import { Controller, compactName, describe, type Session } from './model'
 import { glyph, home, isDevice, modes, tabName, tabStatus, Workspace, type Tab, type WorkSession } from './workspace'
 import { stopSeries, seriesText, running } from './series'
+import { monitorText, stopMonitor } from './monitor'
 import { receiveTerminal } from './terminal'
 import { flash, focusId, hideHint, motion, moves, preference, remember } from './ui'
 import Icon from './Icon.vue'
@@ -127,10 +128,16 @@ function showMenu(e: MouseEvent, target: WorkSession) {
     y: Math.max(4, Math.min(e.clientY || r.bottom, innerHeight - 60)) }
   nextTick(() => focusId('closeSession'))
 }
+function activityText(s: Session) {
+  if (running(s)) return seriesText(s)
+  if (s.monitor.running) return monitorText(s)
+  return seriesText(s) || monitorText(s)
+}
+
 async function closeSession(target: WorkSession) {
   menu.value = undefined
   if (!controller || target.closed) return
-  if (isDevice(target)) stopSeries(target)
+  if (isDevice(target)) { stopSeries(target); stopMonitor(target) }
   target.closed = true
   try {
     await controller.call('closeSession', target.id)
@@ -170,7 +177,7 @@ onMounted(() => {
       if (!(target instanceof HTMLElement) || target.matches('input,textarea') || target.isContentEditable) return
       e.preventDefault()
       const selection = window.getSelection()
-      const selector = '#console,#preview,#matrix,.wire code,.regCard,.bad,#grid:not(.byRound) #records'
+      const selector = '#console,#preview,#matrix,.wire code,.regCard,.bad,#monitorTable .value,#grid:not(.byRound) #records'
       const area = target.closest(selector) || selection?.anchorNode?.parentElement?.closest(selector)
       if (selection && area && !target.closest('button,select')) selection.selectAllChildren(area)
       return
@@ -251,7 +258,7 @@ onMounted(() => {
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">
       <ConnectionCard :s="device" :ports="ports" :controller="controller" @refresh="refreshCurrent" @connecting="workspace.history.record(device)" />
-      <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)"
+      <MessageLog :s="device" :timer-text="activityText(device)" :running="running(device) || device.monitor.running" :controller="controller"
         @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
       <RequestPanel ref="request" :s="device" :controller="controller" />
     </template>
