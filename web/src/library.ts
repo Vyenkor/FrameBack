@@ -158,8 +158,13 @@ export function saveMonitorTemplate(name: string, interval: string, rows: Monito
   if (!clean) throw new Error('请输入名称')
   const ms = Number(interval)
   if (!Number.isInteger(ms) || ms < 200 || ms > 60000) throw new Error('轮询间隔为 200 至 60000 毫秒')
+  if (!rows.length) throw new Error('变量表为空')
+  for (const row of rows) {
+    const issue = monitorConfigIssue(row)
+    if (issue) throw new Error((row.name || '地址 ' + row.addr) + '：' + issue)
+  }
   const validRows = rows.map(monitorRow)
-  if (!rows.length || validRows.some(row => !row)) throw new Error('变量表为空或包含无效行')
+  if (validRows.some(row => !row)) throw new Error('变量表包含无效行')
   upsert(library.monitors, { id: id(), name: clean, interval, rows: validRows as MonitorRowConfig[] })
 }
 
