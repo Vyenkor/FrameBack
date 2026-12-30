@@ -69,4 +69,42 @@ describe('confirmed library send',()=>{
       expect(s.resultNote).toBe('')
     }
   })
+
+  it('sends exact saved RTU bytes without altering raw draft, autoCRC or write reminder', async () => {
+    const s = newSession('rtu1', 'RTU', { ...parameters(), serial: 'COM3' })
+    s.generation = 4
+    s.raw = '11 22'
+    s.autoCRC = true
+    s.assisted = true
+    s.write = true
+    const calls: Array<{ action: string, req: Record<string, unknown> }> = []
+    const savedHex = '01 03 00 00 00 02 C4 0B'
+    const c = new Controller((async (action: string, _id: string, req: Record<string, unknown>) => {
+      calls.push({ action, req })
+      if (action === 'preview') {
+        const text = typeof req.text === 'string' ? req.text : '01 05 00 00 FF 00 8C 3A'
+        return { hex: text, length: text.split(' ').length, fields: null, error: null, invalidField: null }
+      }
+      return undefined
+    }) as Call)
+
+    await c.sendLibrary(s, savedHex, 4, () => true)
+    expect(calls.map(x => x.action)).toEqual(['preview', 'send'])
+    expect(calls[0].req).toMatchObject({ kind: 'raw', text: savedHex })
+    expect(calls[1].req).toMatchObject({ generation: 4, text: savedHex, version: calls[0].req.version })
+    expect(s.busy).toBe(true)
+    expect(s.librarySending).toBe(true)
+
+    c.receive(s, 4, { time: '12:00:00.000', type: 'tx', hex: savedHex, note: '', status: '', elapsedMs: null })
+    c.receive(s, 4, { time: '12:00:00.012', type: 'rx', hex: '01 03 04 00 0A 00 14 DA 35', note: '', status: 'reply', elapsedMs: 12 })
+
+    expect(s.busy).toBe(false)
+    expect(s.librarySending).toBe(false)
+    expect(s.result).toBe('reply')
+    expect(s.resultNote).toBe('')
+    expect(s.raw).toBe('11 22')
+    expect(s.autoCRC).toBe(true)
+    expect(s.assisted).toBe(true)
+    expect(s.write).toBe(true)
+  })
 })
