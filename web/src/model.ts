@@ -44,7 +44,7 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
     id, protocol, params: { ...params }, generation: 0, opening: false, disconnecting: false,
     issue: null as Issue | null, linkError: '', openFailed: false, busy: false, closed: false,
     raw: '', assisted: false, editingHex: false, frame: '', touched: false,
-    autoCRC: false, series: null as Series | null,
+    autoCRC: false, series: null as Series | null, librarySending: false,
     reading: newForm('3'), writing: newForm('5'), write: false, tid: 1,
     version: 0, preview: null as Preview | null, validating: false, invalid: '', error: '',
     folded: { request: false },
@@ -164,17 +164,32 @@ export class Controller {
     return beginSeries(s, interval, total, () => { void this.dispatch(s) })
   }
 
-  private async dispatch(s: Session) {
-    if (!ready(s) || !s.preview) return
-    const version = s.version
+  // A library send uses its own verified raw revision. The editor stays untouched.
+  async sendLibrary(s: Session, hex: string, generation: number, active: () => boolean) {
+    if (!active() || !generation || generation !== s.generation || s.disconnecting ||
+        s.closed || s.busy || running(s) || s.validating) return
+    s.librarySending = true
+    await this.dispatch(s, hex, generation, active)
+  }
+
+  private async dispatch(s: Session, packet?: string, generation = s.generation, active = () => true) {
+    if (packet === undefined && !ready(s)) return
+    const version = packet === undefined ? s.version : ++s.version
     s.busy = true
     s.resultNote = ''
     s.result = 'waiting'
     try {
-      await this.call('send', s.id, { generation: s.generation, version, text: s.preview.hex })
+      if (packet !== undefined) {
+        const check = await this.call<Preview>('preview', s.id, { version, kind:'raw', text:packet })
+        if (check.error || !check.length || check.hex !== packet) throw Error(check.error || '请核对报文')
+        if (!active() || generation !== s.generation || s.closed || s.disconnecting || !s.busy ||
+            version !== s.version || running(s)) throw Error('会话已变更，已取消发送')
+      }
+      await this.call('send', s.id, { generation, version, text: packet ?? s.preview!.hex })
     } catch (error) {
       if (s.closed || version !== s.version) return
       s.busy = false
+      s.librarySending = false
       s.result = 'failed'
       s.resultNote = describe(error)
       stopSeries(s, 'failed')
@@ -204,16 +219,17 @@ export class Controller {
         // A write reminder belongs to the success indicator. A row note is
         // reserved for device exceptions, ambiguous data and failed requests.
         s.resultNote = event.status === 'reply'
-          ? (s.assisted && s.write ? '收到回复，可手动读取核对' : '')
+          ? (!s.librarySending && s.assisted && s.write ? '收到回复，可手动读取核对' : '')
           : event.note
       }
     }
-    if (event.type === 'tx' && s.assisted && s.preview?.hex === event.hex) {
+    if (event.type === 'tx' && !s.librarySending && s.assisted && s.preview?.hex === event.hex) {
       s.editingHex = false
       if (s.protocol === 'TCP') s.tid = (s.tid + 1) & 0xffff
     }
     if (event.status && s.busy) {
       s.busy = false
+      s.librarySending = false
       const validated = this.validateDraft(s)
       void finishRound(s, validated, () => { void this.dispatch(s) })
     }

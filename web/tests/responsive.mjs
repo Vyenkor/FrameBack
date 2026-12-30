@@ -6,7 +6,7 @@ import { create, desktop, evidence, settle } from './support.mjs'
 const results = []
 // Minimum size, both sides of the compact breakpoint, and the two narrower
 // desktop gutters. The data grid has its own deliberate horizontal scroll.
-for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720]]) {
+for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
   const host = await desktop(w,h,1)
   const p = host.page
   const measure = async state => {
@@ -35,6 +35,17 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720]]) {
     await measure('start')
     await create(p)
     await measure('raw')
+    await p.click('#toggleLibrary')
+    await settle(p)
+    const side = await p.locator('#library').boundingBox()
+    const center = await p.locator('main').boundingBox()
+    assert.ok(side.width >= 260 && side.x + side.width <= w)
+    const available = (await p.locator('header').boundingBox()).width
+    assert.equal(center.x + center.width > side.x,available < 880,'library placement at '+w)
+    assert.ok(await p.locator('#library').evaluate(el => !el.inert))
+    await p.press('#libraryQuery','Escape')
+    await settle(p)
+    assert.ok(await p.locator('#library').evaluate(el => el.inert))
     await p.fill('#raw','00 AA 04')
     await p.click('[data-mode="0"]')
     await measure('assisted')

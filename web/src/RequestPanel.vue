@@ -74,7 +74,7 @@ function toggleCrc() {
   s.autoCRC = !s.autoCRC
   void props.controller.validateDraft(s)
 }
-defineExpose({ reuse, notify })
+defineExpose({ reuse, notify, hideNotice })
 onBeforeUnmount(hideNotice)
 
 const form = computed(() => activeForm(s))
@@ -169,7 +169,8 @@ async function copyFrame() {
   }
 }
 function shortcuts(e: KeyboardEvent) {
-  if (!e.ctrlKey || document.querySelector('dialog[open]')) return
+  if (!e.ctrlKey || document.querySelector('dialog[open]') ||
+      (e.target as Element).closest('#library,#toggleLibrary,#savePacket')) return
   if (e.key.toLowerCase() === 'f') {
     e.preventDefault()
     const input = document.querySelector<HTMLInputElement>('#findPacket')

@@ -149,9 +149,19 @@ export async function compactReference(page) {
       aside,.compact aside{padding-top:44px}
     }
     #resetCols{display:none!important}
+    #sim{width:80px}
+    #toggleLibrary{margin-left:auto;flex:none}
+    #toggleLibrary svg{scale:-1 1}
+    body:has(#linkCard[hidden]) #toggleLibrary{display:none}
+    body:has(#linkCard:not([hidden])) #sim{margin-left:0}
   `})
   await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
   await page.evaluate(() => {
+    const library = document.createElement('button')
+    library.id = 'toggleLibrary'
+    library.className = 'icon'
+    library.innerHTML = icon('unfold')
+    document.querySelector('#sim').before(library)
     const side = document.querySelector('#rail .side')
     const heading = side.querySelector('span')
     const label = document.createElement('button')

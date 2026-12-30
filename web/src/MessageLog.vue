@@ -8,7 +8,25 @@ import ByteDiff from './ByteDiff.vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ s: Session, timerText: string, running: boolean }>()
-const emit = defineEmits<{ reuse: [hex: string], notice: [text: string, undo?: () => void] }>()
+const emit = defineEmits<{ reuse: [hex: string], save: [hex: string], notice: [text: string, undo?: () => void] }>()
+const saveMenu = ref<HTMLElement>()
+const saveHex = ref('')
+function showSaveMenu(e: MouseEvent) {
+  const target = (e.target as Element).closest<HTMLElement>('[data-row],[data-round]')
+  if (!target || state.comparing || !saveMenu.value) return
+  const index = target.dataset.row !== undefined ? Number(target.dataset.row) :
+    s.rounds.find(t => t.id === Number(target.dataset.round))?.indices.find(i => s.rows[i].type === 'tx')
+  const row = index === undefined ? undefined : s.rows[index]
+  if (row?.type !== 'tx' || !row.hex) return
+  e.preventDefault()
+  saveHex.value = row.hex
+  const menu = saveMenu.value
+  const rect = target.getBoundingClientRect()
+  menu.style.left = Math.max(4, Math.min(e.clientX || rect.left, innerWidth - 158)) + 'px'
+  menu.style.top = Math.max(4, Math.min(e.clientY || rect.bottom, innerHeight - 54)) + 'px'
+  menu.showPopover()
+  menu.querySelector('button')?.focus()
+}
 const s = props.s
 const state = reactive(getMessageTableState(s))
 const records = ref<HTMLElement>()
@@ -368,7 +386,10 @@ onBeforeUnmount(() => {
             @keydown.left.prevent="adjust(i,actualWidths[i]-10)" @keydown.right.prevent="adjust(i,actualWidths[i]+10)" />
         </component>
       </div>
-      <div id="records" ref="records" tabindex="0" aria-label="报文记录">
+      <div ref="saveMenu" id="savePacket" popover>
+        <button @click="saveMenu?.hidePopover(); emit('save',saveHex)">存入报文库</button>
+      </div>
+      <div id="records" ref="records" tabindex="0" aria-label="报文记录" @contextmenu="showSaveMenu">
         <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
         <template v-else-if="!raw">
           <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :filter="state.filters[1]" @reuse="emit('reuse',$event)"/>
