@@ -76,6 +76,13 @@ it('recognizes RTU CRC and excludes the trailer from register values',()=>{
   const t:Round={id:1,time:base.time,indices:[],open:true,state:'正常',fn:3,addr:0,qty:1,format:'U16',response:'01 03 02 00 0A 38 43'}
   expect(registers(t,false)).toEqual([{addr:0,value:10}])
 })
+it('fits fractional viewports without shrinking intentionally wider columns',()=>{
+  const width = 822 + 2/3
+  const columns = roundLayout(width)
+  expect(columns.reduce((sum,w)=>sum+w,24)).toBe(822)
+  expect(columns.slice(4,6)).toEqual([100,100])
+  expect(roundLayout(440).reduce((sum,w)=>sum+w,24)).toBeGreaterThan(440)
+})
 it('shares trailing width between adjacent columns and resets after a drag',()=>{
   const a=roundLayout(900)
   expect(a.slice(4,6)).toEqual([100,100])
