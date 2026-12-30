@@ -45,9 +45,24 @@ try {
   assert.equal(await p.innerText('#linkError'),'断开连接失败')
   assert.equal(await p.innerText('#editLink'),'127.0.0.1:'+a.port)
   assert.equal(await p.inputValue('#port'),String(b.port))
+  await p.evaluate(() => {
+    const port = window.chrome.webview
+    const original = port.postMessage.bind(port)
+    port.postMessage = message => {
+      if (message.action === 'disconnect') {
+        port.postMessage = original
+        setTimeout(() => original(message), 120)
+        return
+      }
+      return original(message)
+    }
+  })
   const second=once(b.server,'connection')
   await p.click('#applyLink')
+  await p.click('#newTab')
+  await p.waitForSelector('#startPage')
   const [socket]=await second
+  await p.locator('.session').first().click()
   await p.waitForSelector('#connect[aria-label="断开"]')
   assert.ok(await p.isHidden('#linkCard'))
   assert.equal(await p.innerText('#editLink'),'127.0.0.1:'+b.port)

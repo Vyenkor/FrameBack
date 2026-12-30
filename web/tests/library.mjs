@@ -50,6 +50,7 @@ try {
   assert.equal(await p.evaluate(() => document.activeElement?.id),'newPacket')
   await item('读寄存器').click()
   await click('#packetOptions')
+  await settle(p)
   const dialog = p.getByRole('dialog')
   assert.equal(await p.innerText('#libraryTitle'),'读寄存器')
   assert.equal(await dialog.locator('.packetHex').innerText(),hex)
