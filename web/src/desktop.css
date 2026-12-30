@@ -54,8 +54,9 @@ input,textarea,#console,#preview,#matrix,.wire code,.regCard,.bad,#records .row[
 #records button,select{user-select:none}
 
 /* Keep the sidebar origin at 8px as the caption height changes. */
+body{--caption-height:44px}
 @media(min-width:641px){
-  body{--caption-height:44px;grid-template-rows:var(--caption-height) minmax(0,1fr)}
+  body{grid-template-rows:var(--caption-height) minmax(0,1fr)}
   aside{margin-top:calc(8px - var(--caption-height))}
   aside,.compact aside{padding-top:var(--caption-height)}
 }

@@ -178,6 +178,7 @@ function beginResize(e:PointerEvent,i:number) {
 }
 function resetWidth(i:number) {
   if(raw.value) resetColumnWidth(i===0?0:1)
+  else if(i===4 && roundWidths[4]===null) roundWidths[3]=null
   else roundWidths[i]=null
   refreshWidths()
 }
@@ -355,7 +356,7 @@ onBeforeUnmount(() => {
           <i v-if="i<(raw?2:5)" role="separator" aria-orientation="vertical" tabindex="0"
             :data-col="i" :aria-label="'调整'+(label==='#'?'序号':label)+'列宽'" :aria-valuemin="raw?[102,76][i]:minimum[i]"
             :aria-valuemax="!raw&&i===4?actualWidths[4]+actualWidths[5]-68:!raw&&i===3?actualWidths[3]+actualWidths[4]-72:1200"
-            :aria-valuenow="actualWidths[i]" data-tip="拖动调整，双击还原"
+            :aria-valuenow="actualWidths[i]" data-tip="左右拖动调整宽度，双击还原"
             @pointerdown="beginResize($event,i)" @dblclick="resetWidth(i)" @keydown.home.prevent="resetWidth(i)"
             @keydown.left.prevent="adjust(i,actualWidths[i]-10)" @keydown.right.prevent="adjust(i,actualWidths[i]+10)" />
         </component>
