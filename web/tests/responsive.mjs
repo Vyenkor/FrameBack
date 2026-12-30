@@ -38,8 +38,14 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720]]) {
     await p.fill('#raw','00 AA 04')
     await p.click('[data-mode="0"]')
     await measure('assisted')
+    if (w > 640) {
+      await p.click('#toggleSessions')
+      await measure('sessions-collapsed')
+      assert.ok(await p.locator('.sideGroupBody').evaluate(el => el.inert))
+    }
     await p.click('#toggleRail')
     await measure('compact')
+    assert.equal(await p.locator('.sideGroupBody').evaluate(el => el.inert),false)
     await p.click('#timer')
     await measure('timer')
     await p.keyboard.press('Escape')

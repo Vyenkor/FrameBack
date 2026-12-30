@@ -9,7 +9,7 @@ const reference = await fs.readFile(prototype, 'utf8')
 const css = await fs.readFile(path.join(root, 'web/src/prototype.css'), 'utf8')
 assert.equal(css.trim().replaceAll('\r',''), reference.match(/<style>([\s\S]*?)<\/style>/)[1].trim().split(/\r?\n/).filter(line => !line.trim().startsWith('#sim') && !line.includes('交互探索页')).join('\n'))
 const rows = []
-const selectors = ['#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.side>span', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
+const selectors = ['#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.sideGroupToggle', '.sideGroupToggle > span', '.sideGroupClip', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
   '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
   '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#metrics .volume', '#metrics b',
   '.foldBtn', '#resultFilter', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
@@ -24,7 +24,7 @@ async function geometry(page) {
     const all = {}
     for (const q of selectors) {
       const nodes = [...document.querySelectorAll(q)].filter(el =>
-        el.getClientRects().length && el.checkVisibility() && (el.id !== 'grid' || el.clientHeight > 0))
+        el.getClientRects().length && el.checkVisibility() && !el.closest('.sideGroupBody[inert]') && (el.id !== 'grid' || el.clientHeight > 0))
       all[q] = nodes.map(el => {
         const { x, y, width, height } = el.getBoundingClientRect()
         const style = getComputedStyle(el)
@@ -53,6 +53,8 @@ async function compare(a, b, label, width, height, scale) {
       await page.keyboard.press('Escape')
       assert.equal(await page.evaluate(() => document.activeElement.id), 'send')
     } else await page.evaluate(() => document.activeElement?.blur())
+    if (label === 'tab-hover') await page.locator('#sessionTabs [role=tab]').first().hover()
+    if (label === 'side-hover') await page.locator('#rail .side').hover({ position:{ x:12, y:16 } })
     await settle(page)
   }
   const [left, right] = await Promise.all([geometry(a), geometry(b)])
@@ -139,6 +141,8 @@ async function scenario(width, height, scale) {
     assert.deepEqual(device, [width, height, scale])
     assert.deepEqual(await ref.evaluate(() => [innerWidth,innerHeight,devicePixelRatio]), device)
     await compare(p,ref,'start',width,height,scale)
+    await compare(p,ref,'tab-hover',width,height,scale)
+    await compare(p,ref,'side-hover',width,height,scale)
     for (const view of [p,ref]) {
       await view.click('#options')
       await view.selectOption('#motion','off')
@@ -163,10 +167,16 @@ async function scenario(width, height, scale) {
     }, peer.port)
     const check = label => compare(p, ref, label, width, height, scale)
     await check('raw')
+    for (const view of [p,ref]) await view.click('#toggleSessions')
+    await check('session-group-collapsed')
+    for (const view of [p,ref]) await view.click('#toggleSessions')
     for (const view of [p,ref]) await view.click('#newTab')
     await check('recent')
     for (const view of [p,ref]) await view.click('[data-recent="0"]')
-    for (const view of [p,ref]) await view.locator('.tabClose').first().click()
+    for (const view of [p,ref]) {
+      await view.locator('.tabGroup').first().hover()
+      await view.locator('.tabClose').first().click()
+    }
     await check('closed-tab')
     for (const view of [p,ref]) await view.click('[data-recent="0"]')
     for (const view of [p, ref]) {

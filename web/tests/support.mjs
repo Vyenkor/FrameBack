@@ -140,7 +140,7 @@ export async function capture(page, name) {
   return page.screenshot({ path: path.join(evidence, name + '.png') })
 }
 
-// Apply the two approved changes to the historical Graphite preview only.
+// Apply approved layout changes to the historical Graphite preview only.
 export async function compactReference(page) {
   await page.addStyleTag({content:`
     @media(min-width:641px){
@@ -150,4 +150,31 @@ export async function compactReference(page) {
     }
     #resetCols{display:none!important}
   `})
+  await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
+  await page.evaluate(() => {
+    const side = document.querySelector('#rail .side')
+    const heading = side.querySelector('span')
+    const label = document.createElement('button')
+    label.id = 'toggleSessions'
+    label.className = 'sideGroupToggle'
+    label.setAttribute('aria-label', '会话')
+    label.setAttribute('aria-controls', 'tabs')
+    label.setAttribute('aria-expanded', 'true')
+    label.append(heading)
+    label.insertAdjacentHTML('beforeend', icon('next'))
+    side.prepend(label)
+
+    const tabs = document.querySelector('#tabs')
+    const body = document.createElement('div')
+    body.className = 'sideGroupBody'
+    const clip = document.createElement('div')
+    clip.className = 'sideGroupClip'
+    tabs.before(body)
+    body.append(clip)
+    clip.append(tabs)
+    label.addEventListener('click', () => {
+      body.inert = !body.inert
+      label.setAttribute('aria-expanded', String(!body.inert))
+    })
+  })
 }
