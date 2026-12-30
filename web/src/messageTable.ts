@@ -30,7 +30,9 @@ export function matchesMessage(row: LinkEvent, filters: MessageFilters): boolean
 }
 
 export function matchesRound(state:MessageTableState,t:Round,row:LinkEvent) {
-  if (state.outcome && state.outcome!==t.state || state.fc && String(t.fn)!==state.fc || !matchesMessage(row,state.filters)) return false
+  if (state.raw || state.comparing) {
+    if (!matchesMessage(row,state.filters)) return false
+  } else if ((state.outcome && state.outcome !== t.state) || (state.fc && String(t.fn) !== state.fc)) return false
   const term=state.search.trim().toLowerCase()
   return !term || [row.hex,row.hex.replaceAll(' ',''),row.time,t.state,t.fn==null?'原始报文':code(t.fn)+' '+fnName(t.fn),locationText(t),'#'+t.id].join(' ').toLowerCase().includes(term)
 }

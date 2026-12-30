@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { create, desktop, evidence, listen } from './support.mjs'
+import { capture, create, desktop, evidence, listen } from './support.mjs'
 
 const host=await desktop(1013,905)
 const p=host.page
@@ -36,13 +36,37 @@ try {
     await p.waitForSelector('.lastState[title=正常]')
   }
   await read(1)
+  assert.equal(await p.locator('#streamTools select').count(),0)
+  const resultHeader = p.locator('#head #resultFilter')
+  await resultHeader.selectOption('异常')
+  assert.equal(await p.locator('.transaction').count(),0)
+  assert.equal(await p.locator('#head .th').nth(4).locator('b').innerText(),'异常')
+  await p.click('#frames')
+  assert.equal(await p.locator('#resultFilter,#direction').count(),0)
+  assert.equal(await p.locator('#head [data-filter]').count(),3)
+  assert.ok(await p.locator('#clearFilter').isHidden())
+  assert.equal(await p.locator('#records .row').count(),3)
+  await p.click('[data-filter="1"]')
+  await p.selectOption('#query','TX')
+  await p.click('#filterBox .primary')
+  assert.equal(await p.locator('#records .row').count(),1)
+  await p.click('#transactions')
+  assert.equal(await resultHeader.inputValue(),'异常')
+  await p.click('#clearFilter')
+  assert.equal(await resultHeader.inputValue(),'')
+  await capture(p,'transaction-header')
   await p.click('[data-round="1"]')
   await p.selectOption('.registers select','I16')
   assert.deepEqual(await p.locator('.regCard b').allInnerTexts(),['-1','1'])
   for (const q of ['#preview','.wire code','.regCard']) {
     assert.equal(await p.locator(q).first().evaluate(el=>getComputedStyle(el).userSelect),'text')
   }
+  assert.equal(await p.locator('.wire').count(),3)
   await p.click('#frames')
+  assert.equal(await p.locator('#records .row').count(),1)
+  await p.click('#clearFilter')
+  assert.equal(await p.locator('#records .row').count(),3)
+  await capture(p,'raw-header')
   await p.locator('#records').press('Control+a')
   const selected=await p.evaluate(()=>getSelection().toString())
   assert.match(selected,/00 01 00 00 00 06 01 03/)

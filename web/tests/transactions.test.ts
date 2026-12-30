@@ -42,6 +42,27 @@ it('preserves timeout and excludes unsolicited traffic from the success denomina
   expect(matchesRound(filters,s.rounds[0],s.rows[0])).toBe(true)
   expect(matchesRound(filters,s.rounds[1],s.rows[2])).toBe(false)
 })
+it('applies only the active table column filters during switching and byte comparison',()=>{
+  const s=newSession('filter','TCP',parameters())
+  appendEvent(s,{...base,type:'tx',hex:request})
+  appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply})
+  const filters=getMessageTableState(s)
+  filters.filters[1]='RX'
+  filters.outcome='正常'
+  const visible=()=>s.rows.filter(row=>matchesRound(filters,s.rounds[0],row)).map(row=>row.type)
+  expect(visible()).toEqual(['tx','rx'])
+  filters.outcome='异常'
+  expect(visible()).toEqual([])
+  filters.fc='4'
+  filters.raw=true
+  expect(visible()).toEqual(['rx'])
+  filters.raw=false
+  filters.comparing=true
+  expect(visible()).toEqual(['rx'])
+  filters.comparing=false
+  expect(visible()).toEqual([])
+})
+
 it('counts partial writes and their error once',()=>{
   const s=newSession('3','TCP',parameters())
   appendEvent(s,{...base,type:'tx',hex:'00 01'})

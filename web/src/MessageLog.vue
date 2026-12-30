@@ -54,7 +54,7 @@ import WireBytes from './WireBytes.vue'
 import { code, fnName, size, csv, metrics, type Round } from './transactions'
 import { minimum, roundWidths, roundLayout, changeRoundWidth } from './columnLayout'
 const raw = computed(()=>state.raw || state.comparing)
-const filtered = computed(()=>!!(state.search || state.fc || state.outcome || state.filters.some(Boolean)))
+const filtered = computed(()=>!!(state.search || (raw.value ? state.filters.some(Boolean) : state.fc || state.outcome)))
 const stats = computed(()=>metrics(s.rounds))
 const last = computed(()=>s.rounds.at(-1)?.state)
 const counters = computed<[string,string|number,string?][]>(()=>[
@@ -84,7 +84,7 @@ function view(frames:boolean) {
   closeFilter()
 }
 function exportLog() {
-  const lines=raw.value||state.filters[1]?visibleRows.value:visibleRounds.value.flatMap(t=>t.indices.map(i=>({t,row:s.rows[i]})))
+  const lines=raw.value?visibleRows.value:visibleRounds.value.flatMap(t=>t.indices.map(i=>({t,row:s.rows[i]})))
   if(!lines.length)return
   const url=URL.createObjectURL(new Blob([csv(lines)],{type:'text/csv;charset=utf-8'}))
   const a=document.createElement('a')
@@ -105,7 +105,7 @@ function clearLog() {
   s.follow=true
   s.unread=false
   view(state.raw)
-  clearFilters()
+  clearFilters(true)
   emit('notice','已清空报文',()=>{
     for(const t of s.rounds) {
       t.id+=rounds.length
@@ -279,9 +279,10 @@ function resetFilter() {
   applyFilter()
 }
 
-function clearFilters() {
-  state.filters.splice(0, 3, '', '', '')
-  state.fc=state.outcome=state.search=''
+function clearFilters(allViews = false) {
+  if (allViews || raw.value) state.filters.splice(0, 3, '', '', '')
+  if (allViews || !raw.value) state.fc = state.outcome = ''
+  state.search = ''
 }
 
 function onDocumentPointerDown(event: PointerEvent) {
@@ -382,9 +383,7 @@ onBeforeUnmount(() => {
     <div id="streamTools">
       <div class="segment"><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button></div>
       <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
-      <select id="resultFilter" v-model="state.outcome" aria-label="结果"><option value="">全部结果</option><option v-for="v in ['正常','异常','超时','失败','等待','回显','接收']" :key="v">{{ v }}</option></select>
-      <select id="direction" v-model="state.filters[1]" :hidden="!raw" aria-label="方向"><option value="">方向</option><option value="TX">发送</option><option value="RX">接收</option><option>超时</option><option>发送失败</option></select>
-      <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters">清除筛选</button>
+      <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters()">清除筛选</button>
       <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
       <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
       <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
@@ -395,6 +394,13 @@ onBeforeUnmount(() => {
         <component :is="raw?'div':'span'" v-for="(label,i) in headers" :key="i" :class="{th:raw||i<5}">
           <button v-if="raw" :data-filter="i" :aria-label="'筛选'+label" :class="{filtered:!!state.filters[i]}" @click="openFilter($event,i)">{{ label }}<Icon name="filter"/></button>
           <label v-else-if="i===2" class="functionFilter"><b>{{ state.fc?code(+state.fc)+' '+fnName(+state.fc):'功能' }}</b><Icon name="filter"/><select id="funcFilter" v-model="state.fc" aria-label="功能码"><option value="">功能</option><option v-for="f in codes" :key="f" :value="String(f)">{{ code(f) }} {{ fnName(f) }}</option></select></label>
+          <label v-else-if="i===4" class="functionFilter">
+            <b>{{ state.outcome || '结果' }}</b><Icon name="filter"/>
+            <select id="resultFilter" v-model="state.outcome" aria-label="结果">
+              <option value="">全部结果</option>
+              <option v-for="v in ['正常','异常','超时','失败','等待','回显','接收']" :key="v" :value="v">{{ v }}</option>
+            </select>
+          </label>
           <template v-else>{{ label }}</template>
           <i v-if="i<(raw?2:5)" role="separator" aria-orientation="vertical" tabindex="0"
             :data-col="i" :aria-label="'调整'+(label==='#'?'序号':label)+'列宽'" :aria-valuemin="raw?[102,76][i]:minimum[i]"
@@ -410,7 +416,7 @@ onBeforeUnmount(() => {
       <div id="records" ref="records" tabindex="0" aria-label="报文记录" @contextmenu="showSaveMenu">
         <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
         <template v-else-if="!raw">
-          <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :filter="state.filters[1]" @reuse="emit('reuse',$event)"/>
+          <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" @reuse="emit('reuse',$event)"/>
         </template>
         <template v-else>
         <div v-for="(block, i) in blocks" :key="i" class="recordBlock"
