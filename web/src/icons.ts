@@ -1,4 +1,5 @@
 export const paths = {
+ copy:'M8 8H21V21H8ZM5 16H3V3H16V5',
  search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
  download:'M12 2v12m-5-5 5 5 5-5M3 16v5h18v-5',
  trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',

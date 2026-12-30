@@ -41,10 +41,14 @@
 #library .libraryList .libraryItem.chosen{background:white;color:#202226;font-weight:600}
 #library .libraryList .libraryItem.chosen:before{content:"";position:absolute;left:0;width:3px;height:18px;border-radius:2px;background:var(--blue)}
 #library.floating .libraryList .libraryItem.chosen{background:#edeef0}
-.folderLine[data-drop=inside]{background:#e4e4e7;box-shadow:inset 0 0 0 1px var(--blue)}
-:is(.folderLine,.libraryItem)[data-drop=before]:after,:is(.folderLine,.libraryItem)[data-drop=after]:after{content:"";position:absolute;left:8px;right:8px;height:2px;background:var(--blue);pointer-events:none}
-:is(.folderLine,.libraryItem)[data-drop=before]:after{top:-1px}
-:is(.folderLine,.libraryItem)[data-drop=after]:after{bottom:-1px}
+#library .libraryList [draggable=true]{cursor:grab}
+.libraryList [data-drop]{position:relative}
+.libraryList [data-drop=before]::after,.libraryList [data-drop=after]::after{
+  content:"";position:absolute;inset-inline:2px;height:2px;background:var(--blue);border-radius:1px;pointer-events:none
+}
+.libraryList [data-drop=before]::after{top:0}
+.libraryList [data-drop=after]::after{bottom:0}
+.libraryList [data-drop=inside]>.folderLine{background:var(--soft);box-shadow:inset 0 0 0 1px var(--muted)}
 .libraryEmpty{margin:16px auto;text-align:center;color:var(--muted)}
 .packetDetail{border-top:1px solid #dedee4;padding-top:8px;min-width:0}
 .packetNote{font-size:12px;color:var(--muted);margin-bottom:5px}
@@ -64,6 +68,17 @@
 .libraryMenu button{justify-content:start;width:100%;border:none}
 #libraryDialog .dangerBtn{background:#f9e8eb;color:var(--red);border-color:transparent}
 #libraryDialog .dangerBtn:hover{background:#f3d7dc}
+#libraryDialog:has(.packetCommands){width:min(410px,94vw);padding:18px}
+#libraryDialog:has(.packetCommands) .bar{flex-wrap:nowrap;margin-bottom:8px}
+#libraryDialog:has(.packetCommands) .bar button{flex:none}
+#libraryTitle{min-width:0;overflow-wrap:anywhere}
+.packetCommands{display:flex;align-items:center;gap:4px;margin-top:5px}
+.packetCommands button{border:0;background:transparent}
+.packetCommands button:not(.icon){padding:0 8px}
+.packetCommands button:hover{background:var(--soft)}
+.packetCommands .icon{color:var(--muted)}
+.packetCommands button:not(.icon)+.icon{margin-left:auto}
+.packetCommands .icon:last-child:hover{color:var(--red)}
 #libraryDialog [role=alert]{margin-top:10px}
 @media(prefers-reduced-motion:no-preference){
   #libraryDialog[open],#savePacket:popover-open{animation:surfaceIn 160ms var(--ease)}
