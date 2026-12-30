@@ -1,0 +1,56 @@
+#toggleLibrary{margin-left:auto;flex:none}
+#toggleLibrary svg{scale:-1 1}
+#toggleLibrary[aria-expanded=true]{background:#fff}
+#toggleLibrary+.windowButtons{margin-left:0}
+#savePacket{position:fixed;inset:auto;margin:0;border:1px solid #dadde0;border-radius:8px;padding:4px;box-shadow:0 4px 16px #20222616}
+#savePacket button{border:0}
+#library{position:fixed;z-index:3;right:8px;top:44px;bottom:8px;width:0;overflow:hidden;visibility:hidden}
+#library.open{width:var(--library-width);visibility:visible}
+#library.moving{transition:width 200ms var(--ease),visibility 0s 200ms}
+#library.open.moving{transition-delay:0s}
+#app:has(#library.open:not(.floating)) main{margin-right:calc(8px + var(--library-width))}
+#app:has(#library.moving:not(.floating)) main{transition:margin-right 200ms var(--ease)}
+.libraryBackdrop{position:fixed;inset:44px 0 0;z-index:3;background:#1c202512}
+.libraryBody{position:absolute;right:0;top:0;bottom:0;width:var(--library-width);padding:8px 12px 12px 20px;display:flex;flex-direction:column;gap:8px}
+.floating .libraryBody{background:white;border:1px solid #dadde0;border-radius:10px}
+#libraryGrip{position:absolute;inset:0 auto 0 0;width:9px;cursor:ew-resize;touch-action:none;outline-offset:-3px}
+#libraryGrip:is(:hover,:focus-visible),.resizing #libraryGrip{background:linear-gradient(#858b94,#858b94) center / 1px 100% no-repeat}
+#library .bar{gap:3px;flex:none;flex-wrap:nowrap}
+#library h2{margin-right:auto}
+#library .dots{font-size:18px;flex:none}
+.librarySearch{position:relative;display:block;flex:none}
+.librarySearch svg{position:absolute;top:9px;left:10px;color:var(--muted)}
+#libraryQuery{width:100%;padding-left:32px;border-color:#c9cdd4}
+.libraryList{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+#library .libraryList button{background:none;border:0;outline-offset:-2px}
+#library .libraryList button:hover,.folderLine:hover{background:#e1e4e7}
+.folderLine,.folderName,.libraryItem{display:flex;align-items:center;justify-content:start;min-width:0;border-radius:6px}
+.folderName{flex:1;padding:0 6px;color:var(--muted);font-weight:600}
+.folderName svg:first-child{width:14px}
+.folderName small{margin-left:auto;font-size:12px;font-weight:400}
+.folderLine .dots{opacity:0}
+.folderLine:hover .dots,.folderLine:focus-within .dots{opacity:1}
+@media(hover:none){.folderLine .dots{opacity:1}}
+.libraryItem{width:100%;padding:0 12px 0 26px;height:36px}
+.libraryList span,.packetDetail strong,.packetNote{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#library .libraryList .libraryItem.chosen{background:white;box-shadow:inset 2px 0 var(--blue);font-weight:600}
+#library.floating .libraryList .libraryItem.chosen{background:#edeef0}
+.libraryEmpty{margin:16px auto;text-align:center;color:var(--muted)}
+.packetDetail{border-top:1px solid #d1d5da;padding-top:8px;min-width:0}
+.packetNote{font-size:12px;color:var(--muted);margin-bottom:5px}
+.packetHex{display:block;white-space:normal;overflow-wrap:anywhere;user-select:text;font:13px/20px "Cascadia Mono",Consolas,monospace;overflow:auto;max-height:min(20vh,150px);padding:8px;background:#fff;border-radius:6px}
+.libraryActions{display:flex;gap:12px;margin-top:12px;justify-content:flex-end}
+.libraryActions button{min-width:80px}
+.packetDetail button:not(.icon){flex:1}
+#libraryDialog{width:min(460px,94vw);overflow-wrap:anywhere}
+#libraryDialog .bar{margin-bottom:14px}
+#libraryDialog form,#libraryDialog label{display:grid;gap:8px;min-width:0}
+#libraryDialog textarea{width:100%;resize:vertical;min-height:64px;padding:8px;border:1px solid #b5b5c1;border-radius:6px}
+#libraryDialog :is(input,select){border-color:#b5b5c1}
+.packetHex,#packetText{--ui-font:Consolas,"Microsoft YaHei UI",monospace}
+#libraryDialog .packetHex{background:#f4f5f6;max-height:40vh}
+#libraryDialog:has(.libraryMenu){width:min(300px,94vw);padding:14px}
+.libraryMenu button{justify-content:start;width:100%;border:none}
+#libraryDialog [role=alert]{margin-top:10px}
+@media(max-height:540px){.libraryBody{gap:4px;padding-block:4px}.packetHex{max-height:56px}.libraryActions{margin-top:6px}}
+@media(max-width:640px){#library{top:8px}.libraryBackdrop{top:0}}

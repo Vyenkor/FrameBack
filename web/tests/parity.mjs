@@ -9,7 +9,7 @@ const reference = await fs.readFile(prototype, 'utf8')
 const css = await fs.readFile(path.join(root, 'web/src/prototype.css'), 'utf8')
 assert.equal(css.trim().replaceAll('\r',''), reference.match(/<style>([\s\S]*?)<\/style>/)[1].trim().split(/\r?\n/).filter(line => !line.trim().startsWith('#sim') && !line.includes('交互探索页')).join('\n'))
 const rows = []
-const selectors = ['#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.sideGroupToggle', '.sideGroupToggle > span', '.sideGroupClip', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
+const selectors = ['#toggleLibrary','#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.sideGroupToggle', '.sideGroupToggle > span', '.sideGroupClip', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
   '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
   '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#metrics .volume', '#metrics b',
   '.foldBtn', '#resultFilter', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',

@@ -12,6 +12,7 @@ import Icon from './Icon.vue'
 import ConnectionCard from './ConnectionCard.vue'
 import MessageLog from './MessageLog.vue'
 import NewSession from './NewSession.vue'
+import PacketLibrary from './PacketLibrary.vue'
 import RequestPanel from './RequestPanel.vue'
 import TerminalPanel from './TerminalPanel.vue'
 
@@ -21,6 +22,13 @@ const device = computed(() => isDevice(current.value) ? current.value : undefine
 const shell = computed(() => current.value.protocol !== 'home' && !isDevice(current.value) ? current.value : undefined)
 const panel = ref<HTMLElement>()
 const request = ref<InstanceType<typeof RequestPanel>>()
+const library = ref<InstanceType<typeof PacketLibrary>>()
+const libraryOpen = ref(preference('libraryOpen') === 'yes')
+function showLibrary(open: boolean) {
+  hideHint()
+  libraryOpen.value = open
+  remember('libraryOpen', open ? 'yes' : 'no')
+}
 const topTabs = ref<HTMLElement>()
 const railTabs = ref<HTMLElement>()
 const setup = ref<InstanceType<typeof NewSession>>()
@@ -55,6 +63,13 @@ const controller = native ? new Controller(connectBridge(native, notice => {
 })) : null
 if (!controller) error.value = '请从 FrameBack 桌面应用打开'
 document.body.classList.toggle('compact', compact.value)
+
+function sendLibrary(hex: string, generation: number) {
+  const target = device.value
+  if (!controller || !target) return
+  request.value?.hideNotice()
+  void controller.sendLibrary(target, hex, generation, () => device.value === target)
+}
 
 function toggle() {
   hideHint()
@@ -212,7 +227,7 @@ onMounted(() => {
       if (!(target instanceof HTMLElement) || target.matches('input,textarea') || target.isContentEditable) return
       e.preventDefault()
       const selection = window.getSelection()
-      const selector = '#console,#preview,#matrix,.wire code,.regCard,.bad,#grid:not(.byRound) #records'
+      const selector = '#console,#preview,#matrix,.wire code,.regCard,.bad,#grid:not(.byRound) #records,.packetHex'
       const area = target.closest(selector) || selection?.anchorNode?.parentElement?.closest(selector)
       if (selection && area && !target.closest('button,select')) selection.selectAllChildren(area)
       return
@@ -259,6 +274,10 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       </div>
     </div>
     <button id="newTab" class="icon" aria-label="新建标签页" data-tip="新建标签页" @click="open(home())"><Icon name="plus" /></button>
+    <button v-if="device" id="toggleLibrary" class="icon" aria-controls="library" :aria-expanded="libraryOpen"
+      aria-label="报文库" :data-tip="libraryOpen ? '收起报文库' : '展开报文库'" @click="showLibrary(!libraryOpen)">
+      <Icon :name="libraryOpen ? 'fold' : 'unfold'" />
+    </button>
     <div v-if="controller" class="windowButtons">
       <button aria-label="最小化" data-tip="最小化" @click="controller.call('minimize')">&#xE921;</button>
       <button :aria-label="sizeName" :data-tip="sizeName" @click="controller.call('maximize')">{{ maximized ? '\uE923' : '\uE922' }}</button>
@@ -308,7 +327,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">
       <ConnectionCard :s="device" :ports="ports" :controller="controller" @refresh="refreshCurrent" @connecting="workspace.history.record(device)" />
-      <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)"
+      <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)" @save="library?.saveHistory($event)"
         @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
       <RequestPanel ref="request" :s="device" :controller="controller" />
     </template>
@@ -331,4 +350,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       </template>
     </div>
   </main>
+  <PacketLibrary v-if="device && controller" :key="'library-'+device.id" ref="library" :s="device" :open="libraryOpen"
+    @toggle="showLibrary" @fill="request?.reuse($event)" @notice="request?.notify($event)"
+    @send="sendLibrary" />
 </template>

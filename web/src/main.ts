@@ -5,6 +5,7 @@ import { installHints } from './ui'
 import './prototype.css'
 import './desktop.css'
 import './session-actions.css'
+import './library.css'
 import mark from '../../assets/FrameBack.svg'
 
 const icon = document.createElement('link')
