@@ -1,42 +1,52 @@
 #toggleLibrary{margin-left:auto;flex:none}
 #toggleLibrary svg{scale:-1 1}
-#toggleLibrary[aria-expanded=true]{background:#fff}
+#toggleLibrary[aria-expanded=true]{background:var(--soft);color:var(--blue)}
+#toggleLibrary[aria-expanded=true]:hover{background:#dadde2}
 #toggleLibrary+.windowButtons{margin-left:0}
-#savePacket{position:fixed;inset:auto;margin:0;border:1px solid #dadde0;border-radius:8px;padding:4px;box-shadow:0 4px 16px #20222616}
-#savePacket button{border:0}
-#library{position:fixed;z-index:3;right:8px;top:44px;bottom:8px;width:0;overflow:hidden;visibility:hidden}
+#savePacket{position:fixed;inset:auto;margin:0;background:white;border:1px solid #eaeaed;border-radius:10px;padding:4px;box-shadow:0 6px 24px #2222251c}
+#savePacket button{background:transparent;border:0}
+#savePacket button:hover{background:#e9e9ed}
+#library{position:fixed;z-index:3;right:8px;top:var(--caption-height,44px);bottom:8px;width:0;overflow:hidden;visibility:hidden}
 #library.open{width:var(--library-width);visibility:visible}
 #library.moving{transition:width 200ms var(--ease),visibility 0s 200ms}
 #library.open.moving{transition-delay:0s}
 #app:has(#library.open:not(.floating)) main{margin-right:calc(8px + var(--library-width))}
 #app:has(#library.moving:not(.floating)) main{transition:margin-right 200ms var(--ease)}
-.libraryBackdrop{position:fixed;inset:44px 0 0;z-index:3;background:#1c202512}
+.libraryBackdrop{position:fixed;inset:var(--caption-height,44px) 0 0;z-index:3;background:#20222616}
 .libraryBody{position:absolute;right:0;top:0;bottom:0;width:var(--library-width);padding:8px 12px 12px 20px;display:flex;flex-direction:column;gap:8px}
 .floating .libraryBody{background:white;border:1px solid #dadde0;border-radius:10px}
 #libraryGrip{position:absolute;inset:0 auto 0 0;width:9px;cursor:ew-resize;touch-action:none;outline-offset:-3px}
-#libraryGrip:is(:hover,:focus-visible),.resizing #libraryGrip{background:linear-gradient(#858b94,#858b94) center / 1px 100% no-repeat}
+#libraryGrip:is(:hover,:focus-visible),.resizing #libraryGrip{background:linear-gradient(#85858f,#85858f) center / 1px 100% no-repeat}
 #library .bar{gap:3px;flex:none;flex-wrap:nowrap}
 #library h2{margin-right:auto}
-#library .dots{font-size:18px;flex:none}
-.librarySearch{position:relative;display:block;flex:none}
-.librarySearch svg{position:absolute;top:9px;left:10px;color:var(--muted)}
-#libraryQuery{width:100%;padding-left:32px;border-color:#c9cdd4}
+#library .dots{flex:none}
+.librarySearch{position:relative;display:flex;align-items:center;flex:none}
+.librarySearch svg{position:absolute;left:10px;color:var(--muted);pointer-events:none}
+#libraryQuery{width:100%;height:32px;padding-left:32px;border-color:#cbd0d7}
 .libraryList{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
 #library .libraryList button{background:none;border:0;outline-offset:-2px}
-#library .libraryList button:hover,.folderLine:hover{background:#e1e4e7}
-.folderLine,.folderName,.libraryItem{display:flex;align-items:center;justify-content:start;min-width:0;border-radius:6px}
+#library .libraryList button:hover,.folderLine:hover{background:#e4e4e7}
+.folderLine,.folderName,.libraryItem{display:flex;align-items:center;justify-content:start;min-width:0;border-radius:6px;position:relative}
+.folderLine.chosen{background:#e9e9ed;color:#202226}
 .folderName{flex:1;padding:0 6px;color:var(--muted);font-weight:600}
-.folderName svg:first-child{width:14px}
+.folderLine.chosen .folderName{color:inherit}
+.folderChevron{width:14px;height:14px}
+.folderName[aria-expanded=true] .folderChevron{rotate:90deg}
 .folderName small{margin-left:auto;font-size:12px;font-weight:400}
-.folderLine .dots{opacity:0}
-.folderLine:hover .dots,.folderLine:focus-within .dots{opacity:1}
-@media(hover:none){.folderLine .dots{opacity:1}}
+.folderLine .dots{opacity:0;pointer-events:none;transition:background 120ms var(--ease),transform 80ms var(--ease),opacity 120ms var(--ease)}
+.folderLine:hover .dots,.folderLine:focus-within .dots{opacity:1;pointer-events:auto}
+@media(hover:none){.folderLine .dots{opacity:1;pointer-events:auto}}
 .libraryItem{width:100%;padding:0 12px 0 26px;height:36px}
 .libraryList span,.packetDetail strong,.packetNote{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#library .libraryList .libraryItem.chosen{background:white;box-shadow:inset 2px 0 var(--blue);font-weight:600}
+#library .libraryList .libraryItem.chosen{background:white;color:#202226;font-weight:600}
+#library .libraryList .libraryItem.chosen:before{content:"";position:absolute;left:0;width:3px;height:18px;border-radius:2px;background:var(--blue)}
 #library.floating .libraryList .libraryItem.chosen{background:#edeef0}
+.folderLine[data-drop=inside]{background:#e4e4e7;box-shadow:inset 0 0 0 1px var(--blue)}
+:is(.folderLine,.libraryItem)[data-drop=before]:after,:is(.folderLine,.libraryItem)[data-drop=after]:after{content:"";position:absolute;left:8px;right:8px;height:2px;background:var(--blue);pointer-events:none}
+:is(.folderLine,.libraryItem)[data-drop=before]:after{top:-1px}
+:is(.folderLine,.libraryItem)[data-drop=after]:after{bottom:-1px}
 .libraryEmpty{margin:16px auto;text-align:center;color:var(--muted)}
-.packetDetail{border-top:1px solid #d1d5da;padding-top:8px;min-width:0}
+.packetDetail{border-top:1px solid #dedee4;padding-top:8px;min-width:0}
 .packetNote{font-size:12px;color:var(--muted);margin-bottom:5px}
 .packetHex{display:block;white-space:normal;overflow-wrap:anywhere;user-select:text;font:13px/20px "Cascadia Mono",Consolas,monospace;overflow:auto;max-height:min(20vh,150px);padding:8px;background:#fff;border-radius:6px}
 .libraryActions{display:flex;gap:12px;margin-top:12px;justify-content:flex-end}
@@ -45,12 +55,22 @@
 #libraryDialog{width:min(460px,94vw);overflow-wrap:anywhere}
 #libraryDialog .bar{margin-bottom:14px}
 #libraryDialog form,#libraryDialog label{display:grid;gap:8px;min-width:0}
-#libraryDialog textarea{width:100%;resize:vertical;min-height:64px;padding:8px;border:1px solid #b5b5c1;border-radius:6px}
-#libraryDialog :is(input,select){border-color:#b5b5c1}
-.packetHex,#packetText{--ui-font:Consolas,"Microsoft YaHei UI",monospace}
+#libraryDialog textarea{width:100%;resize:vertical;min-height:64px;padding:8px;font-size:14px;line-height:20px;border:1px solid #b5b5c1;border-radius:6px}
+#libraryDialog :is(input,select){height:32px;border-color:#b5b5c1}
+#libraryDialog :is(input,select,textarea)[aria-invalid=true]{border-color:var(--red)}
+.packetHex,#packetText{--ui-font:"Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace}
 #libraryDialog .packetHex{background:#f4f5f6;max-height:40vh}
 #libraryDialog:has(.libraryMenu){width:min(300px,94vw);padding:14px}
 .libraryMenu button{justify-content:start;width:100%;border:none}
+#libraryDialog .dangerBtn{background:#f9e8eb;color:var(--red);border-color:transparent}
+#libraryDialog .dangerBtn:hover{background:#f3d7dc}
 #libraryDialog [role=alert]{margin-top:10px}
+@media(prefers-reduced-motion:no-preference){
+  #libraryDialog[open],#savePacket:popover-open{animation:surfaceIn 160ms var(--ease)}
+  #libraryDialog[open]::backdrop,.libraryBackdrop{animation:fadeIn 120ms var(--ease)}
+  html:not([data-motion=off],[data-motion=reduce]) .folderChevron{transition:rotate 120ms var(--ease)}
+  html:not([data-motion=off],[data-motion=reduce]) .folderName[aria-expanded=true] .folderChevron{transition:rotate 160ms var(--ease)}
+}
+[data-motion=off] #libraryDialog::backdrop,[data-motion=reduce] #libraryDialog::backdrop{animation:none}
 @media(max-height:540px){.libraryBody{gap:4px;padding-block:4px}.packetHex{max-height:56px}.libraryActions{margin-top:6px}}
-@media(max-width:640px){#library{top:8px}.libraryBackdrop{top:0}}
+@media(max-width:640px){#library{top:92px}.libraryBackdrop{top:92px}}

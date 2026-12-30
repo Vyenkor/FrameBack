@@ -275,7 +275,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
     </div>
     <button id="newTab" class="icon" aria-label="新建标签页" data-tip="新建标签页" @click="open(home())"><Icon name="plus" /></button>
     <button v-if="device" id="toggleLibrary" class="icon" aria-controls="library" :aria-expanded="libraryOpen"
-      aria-label="报文库" :data-tip="libraryOpen ? '收起报文库' : '展开报文库'" @click="showLibrary(!libraryOpen)">
+      :aria-label="libraryOpen ? '收起报文库' : '展开报文库'" :data-tip="libraryOpen ? '收起报文库' : '展开报文库'" @click="showLibrary(!libraryOpen)">
       <Icon :name="libraryOpen ? 'fold' : 'unfold'" />
     </button>
     <div v-if="controller" class="windowButtons">

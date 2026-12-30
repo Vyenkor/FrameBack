@@ -6,7 +6,7 @@ const views = new WeakMap<Session, { query:string, folded:Set<string>, packet:st
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { endpoint, describe } from './model'
-import { locked } from './series'
+import { locked, running } from './series'
 import { parseHex } from './conversion'
 import { focusId, hideHint, moves, preference, remember } from './ui'
 import { emptyLibrary, findPackets, libraryKey, mergeLibrary, movePacket, readLibrary, validName,
@@ -22,6 +22,7 @@ const list = ref<HTMLElement>()
 const dialog = ref<HTMLDialogElement>()
 const file = ref<HTMLInputElement>()
 const error = ref('')
+const invalidField = ref<''|'name'|'newFolder'|'hex'>('')
 const library = ref<Library>(emptyLibrary())
 const storageError = ref('')
 let revision: string | null = null
@@ -37,9 +38,14 @@ function load() {
 load()
 function changed(e: StorageEvent) {
   if (e.key !== libraryKey && e.key !== null) return
-  close()
+  endMove()
+  close(false)
   view.packet = ''
   load()
+}
+function clearError() {
+  error.value = ''
+  invalidField.value = ''
 }
 function update(change: (copy: Library) => void) {
   try {
@@ -64,9 +70,10 @@ function update(change: (copy: Library) => void) {
 }
 
 const folders = computed(() => library.value.folders)
+const searching = computed(() => !!view.query.trim())
 const visible = computed(() => findPackets(library.value, view.query))
-const expanded = (f: Folder) => !!view.query.trim() || !view.folded.has(f.id)
-const group = computed(() => folders.value.find(f => f.id === view.folder) || folders.value[0])
+const expanded = (f: Folder) => searching.value || !view.folded.has(f.id)
+const group = computed(() => folders.value.find(f => f.id === view.folder) || folders.value.find(f => !f.id) || folders.value[0])
 const selected = computed(() => visible.value.find(f => f.id === group.value.id && expanded(f))
   ?.packets.find(p => p.id === view.packet))
 function select(f: Folder, p?: Packet) {
@@ -82,18 +89,29 @@ function reveal(folder: string, packet = '') {
   nextTick(() => list.value?.querySelector('.chosen')?.scrollIntoView({block:'nearest'}))
 }
 function fold(f: Folder) {
-  if (view.query.trim()) return
+  if (searching.value) return
   select(f)
   if (view.folded.has(f.id)) view.folded.delete(f.id)
   else view.folded.add(f.id)
 }
-const space = ref(0)
+const measureHeader = () => document.querySelector('header')?.getBoundingClientRect().width || innerWidth
+const space = ref(measureHeader())
+const viewport = ref(innerWidth)
 const preferred = ref(Number(preference('libraryWidth')) || 300)
 const floating = computed(() => space.value < 880)
-const max = computed(() => Math.max(260, Math.min(480, floating.value ? innerWidth - 24 : space.value - 612)))
+const max = computed(() => Math.max(260, Math.min(480, floating.value ? viewport.value - 24 : space.value - 612)))
 const width = computed(() => Math.max(260,Math.min(max.value,preferred.value)))
 const dragging = ref(false)
-const observer = new ResizeObserver(([entry]) => { space.value = entry.contentRect.width })
+const animating = ref(false)
+let motionTimer: ReturnType<typeof setTimeout> | undefined
+function onViewportResize() {
+  viewport.value = innerWidth
+  space.value = measureHeader()
+}
+const observer = new ResizeObserver(([entry]) => {
+  space.value = entry.contentRect.width
+  viewport.value = innerWidth
+})
 function resize(size: number) {
   preferred.value = Math.max(260,Math.min(max.value,Math.round(size)))
 }
@@ -110,23 +128,34 @@ function drag(e: PointerEvent) {
 watch(preferred, value => remember('libraryWidth',String(value)))
 watch(width, value => document.getElementById('app')!.style.setProperty('--library-width',value+'px'), { immediate:true })
 watch(() => props.open, open => {
+  clearTimeout(motionTimer)
+  animating.value = moves.value
+  if (animating.value) motionTimer = setTimeout(() => { animating.value = false }, 220)
   if (!open) view.scroll = list.value?.scrollTop ?? 0
   else nextTick(() => { if (list.value) list.value.scrollTop = view.scroll })
 })
 onMounted(() => {
   observer.observe(document.querySelector('header')!)
+  window.addEventListener('resize', onViewportResize)
   if (list.value) list.value.scrollTop = view.scroll
   window.addEventListener('storage',changed)
 })
 onBeforeUnmount(() => {
+  clearTimeout(motionTimer)
   if (props.open) view.scroll = list.value?.scrollTop ?? 0
   observer.disconnect()
+  window.removeEventListener('resize', onViewportResize)
   window.removeEventListener('storage',changed)
-  close()
+  close(false)
 })
 function collapse() { emit('toggle',false); focusId('toggleLibrary') }
+function onQueryEsc(e: KeyboardEvent) {
+  if (!view.query) return
+  view.query = ''
+  e.stopPropagation()
+}
 function fill(p: Packet) {
-  if (locked(s)) return
+  if (locked(s)) { emit('notice','发送中'); return }
   emit('fill',p.hex)
   if (floating.value) emit('toggle',false)
 }
@@ -135,19 +164,29 @@ type Mode = '管理报文库'|'新建报文'|'存入报文库'|'编辑报文'|'�
 const mode = ref<Mode>('管理报文库')
 const draft = reactive({name:'', hex:'', note:'', id:'', folder:'' as string | null, newFolder:''})
 const editing = computed(() => ['新建报文','存入报文库','编辑报文'].includes(mode.value))
+let returnFocus: HTMLElement | null = null
 function show(title: Mode) {
   hideHint()
-  error.value = ''
+  clearError()
+  if (!dialog.value?.open) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
   mode.value = title
   if (!dialog.value?.open) dialog.value?.showModal()
   nextTick(() => {
     const target = dialog.value?.querySelector<HTMLElement>('[data-initial]') || dialog.value?.querySelector<HTMLElement>('.libraryMenu button')
-    target?.focus()
+    target?.focus({ preventScroll: true })
   })
 }
-function close() { dialog.value?.close() }
+function close(restore = true) {
+  const target = restore ? returnFocus : null
+  returnFocus = null
+  if (dialog.value?.open) dialog.value.close()
+  if (target?.isConnected) void nextTick(() => target.focus({ preventScroll: true }))
+}
 function edit(p?: Packet, copy = false, history?: string) {
-  Object.assign(draft,{id:copy?'':p?.id || '', name:(p?.name || '') + (copy?' 副本':''),
+  const copyName = copy ? (p?.name || '').slice(0, 77).trimEnd() + ' 副本' : (p?.name || '')
+  Object.assign(draft,{id:copy?'':p?.id || '', name:copyName,
     hex:history ?? p?.hex ?? '', note:p?.note || '', folder:group.value.id, newFolder:''})
   show(history ? '存入报文库' : draft.id ? '编辑报文' : '新建报文')
 }
@@ -156,76 +195,145 @@ function editFolder(rename = false) {
   draft.name = rename ? group.value.name : ''
   show(rename ? '重命名文件夹' : '新建文件夹')
 }
+function failField(field: 'name'|'newFolder'|'hex', message: string) {
+  invalidField.value = field
+  const focusMap = { name: 'packetName', newFolder: 'newPacketFolder', hex: 'packetText' } as const
+  void nextTick(() => focusId(focusMap[field]))
+  throw Error(message)
+}
 function save() {
+  clearError()
   const id = draft.id || crypto.randomUUID()
   const createFolder = mode.value === '新建文件夹' || (editing.value && draft.folder === null)
   const folderId = createFolder ? crypto.randomUUID() : editing.value ? draft.folder! : group.value.id
   if (!update(lib => {
-    const name = validName(draft.name)
+    let name: string
+    try { name = validName(draft.name) }
+    catch (e) { failField('name', editing.value ? '报文' + describe(e) : '文件夹' + describe(e)); return }
     if (createFolder) {
-      const title = editing.value ? validName(draft.newFolder) : name
-      if (lib.folders.some(f => f.name === title)) throw Error('文件夹名称已存在')
+      let title = name
+      if (editing.value) {
+        try { title = validName(draft.newFolder) }
+        catch (e) { failField('newFolder', '文件夹' + describe(e)); return }
+      }
+      if (lib.folders.some(f => f.name === title)) failField(editing.value ? 'newFolder' : 'name', '文件夹名称已存在')
       lib.folders.push({ id:folderId, name:title, packets:[] })
     }
     const folder = lib.folders.find(f => f.id === folderId)
     if (editing.value) {
       if (!folder) throw Error('请选择文件夹')
-      const hex = parseHex(draft.hex)
+      let hex: string
+      try { hex = parseHex(draft.hex) }
+      catch (e) { failField('hex', describe(e)); return }
       const packet = { id,name,hex,note:draft.note.trim() }
       if (draft.id && group.value.id !== folderId) movePacket(lib,id,folderId)
       const index = folder.packets.findIndex(p => p.id === id)
       if (index < 0) folder.packets.push(packet)
       else folder.packets[index] = packet
     } else if (!createFolder && folder) {
-      if (lib.folders.some(f => f.id !== folderId && f.name === name)) throw Error('文件夹名称已存在')
+      if (lib.folders.some(f => f.id !== folderId && f.name === name)) failField('name', '文件夹名称已存在')
       folder.name = name
     }
   })) return
-  close()
+  close(false)
   reveal(folderId,editing.value ? id : '')
 }
 function remove() {
   if (!update(lib => {
-    const f = lib.folders.find(f => f.id === view.folder)!
+    const f = lib.folders.find(f => f.id === view.folder)
+    if (!f) return
     if (mode.value === '删除报文') f.packets = f.packets.filter(p => p.id !== view.packet)
     else if (f.id) {
       lib.folders.find(f => !f.id)!.packets.push(...f.packets)
       lib.folders = lib.folders.filter(other => other !== f)
     }
   })) return
-  close()
+  close(false)
   reveal(mode.value === '删除报文' ? view.folder : '')
 }
-let source: { packet:string, folder:string } | undefined
-function startMove(e: DragEvent, f: Folder, p?: Packet) {
-  source = {folder:f.id,packet:p?.id || ''}
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+
+type DragSource = { folder: string, packet?: string }
+type DropHint = { id: string, edge: 'before' | 'after' | 'inside' }
+let source: DragSource | undefined
+const hint = ref<DropHint>()
+function endMove() {
+  source = undefined
+  hint.value = undefined
 }
-function move(from: typeof source, to: Folder, index?: number) {
-  if (!from) return
+function startMove(e: DragEvent, f: Folder, p?: Packet) {
+  if (searching.value) { e.preventDefault(); return }
+  hideHint()
+  source = {folder:f.id, packet:p?.id}
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', p?.id || f.id)
+  }
+}
+function targetAt(e: DragEvent, f: Folder, p?: Packet): DropHint | undefined {
+  if (!source || searching.value) return
+  if (source.packet && !p) return {id:f.id, edge:'inside'}
+  if (!source.packet && p) return
+  const id = source.packet && p ? p.id : f.id
+  if (id === (source.packet ?? source.folder)) return
+  const row = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  const before = e.clientY < row.top + row.height / 2
+  return {id, edge:before ? 'before' : 'after'}
+}
+function over(e: DragEvent, f: Folder, p?: Packet) {
+  const target = targetAt(e,f,p)
+  if (target) {
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  }
+  if (target?.id !== hint.value?.id || target?.edge !== hint.value?.edge) hint.value = target
+}
+function leave(e: DragEvent) {
+  if (!(e.relatedTarget instanceof Element) || !e.relatedTarget.closest('.folderLine,.libraryItem')) {
+    hint.value = undefined
+  }
+}
+function move(from: DragSource | undefined, to: Folder | undefined, index?: number) {
+  if (!from || !to) return
   if (!update(lib => {
     if (from.packet) movePacket(lib,from.packet,to.id,index)
     else {
       const list = lib.folders
       const pos = list.findIndex(f => f.id === from.folder)
       const target = list.findIndex(f => f.id === to.id)
-      list.splice(target,0,...list.splice(pos,1))
+      if (pos < 0 || target < 0 || pos === target) return
+      const dest = index ?? target
+      list.splice(dest,0,...list.splice(pos,1))
     }
   })) return
-  close()
-  reveal(from.packet ? to.id : from.folder,from.packet)
+  close(false)
+  reveal(from.packet ? to.id : from.folder,from.packet || '')
 }
-function drop(f:Folder, p?:Packet) {
-  move(source,f,p ? f.packets.findIndex(item => item.id === p.id) : undefined)
-  source = undefined
+function drop(e: DragEvent, f: Folder, p?: Packet) {
+  const from = source
+  const target = targetAt(e,f,p)
+  endMove()
+  if (!from || !target) return
+  if (from.packet) {
+    if (target.edge === 'inside') { move(from, f); return }
+    const packets = f.packets.filter(item => item.id !== from.packet)
+    const idx = packets.findIndex(item => item.id === p!.id)
+    if (idx < 0) return
+    move(from, f, idx + (target.edge === 'after' ? 1 : 0))
+  } else {
+    const rest = folders.value.filter(item => item.id !== from.folder)
+    const idx = rest.findIndex(item => item.id === f.id)
+    if (idx < 0) return
+    move(from, f, idx + (target.edge === 'after' ? 1 : 0))
+  }
 }
 const packetAction = computed(() => mode.value === '报文操作')
 const position = computed(() => packetAction.value ? group.value.packets.findIndex(p => p.id === view.packet) :
   folders.value.indexOf(group.value))
 function step(delta:number) {
+  if (searching.value) return
   const f = group.value
   const target = position.value + delta
-  move({folder:f.id,packet:packetAction.value ? view.packet : ''},packetAction.value ? f : folders.value[target],target)
+  move({folder:f.id,packet:packetAction.value ? view.packet : undefined},packetAction.value ? f : folders.value[target],target)
 }
 async function copyHex() {
   const hex = selected.value?.hex
@@ -257,7 +365,7 @@ function importLibrary() {
     const {added,skipped} = mergeLibrary(lib,incoming.value!)
     message = '已导入 ' + added + ' 条，跳过 ' + skipped + ' 条'
   })) return
-  close()
+  close(false)
   view.query = ''
   view.folded.clear()
   emit('notice',message)
@@ -274,6 +382,18 @@ function download(folder?:Folder) {
 const pending = ref<{name:string,hex:string,generation:number,address:string}>()
 const unavailable = computed(() => !s.generation || s.closed || s.disconnecting || s.validating || locked(s))
 const stale = computed(() => unavailable.value || pending.value?.generation !== s.generation || pending.value?.address !== endpoint(s))
+const fillTip = computed(() => locked(s) ? (running(s) ? '定时发送中' : '等待回复') : undefined)
+const sendPacketTip = computed(() => {
+  if (!s.generation) return s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
+  if (locked(s)) return running(s) ? '定时发送中' : '等待回复'
+  if (s.validating) return '正在校验报文'
+  return undefined
+})
+const staleReason = computed(() => {
+  if (!s.generation) return s.protocol === 'TCP' ? '设备已断开连接，请重新连接后再发送' : '串口已关闭，请重新打开串口后再发送'
+  if (locked(s)) return running(s) ? '定时发送中，无法插入发送' : '等待回复，请稍后再试'
+  return '连接已变更，请重新确认'
+})
 function confirm(p: Packet) {
   if (unavailable.value) return
   pending.value = {name:p.name,hex:p.hex,generation:s.generation,address:endpoint(s)}
@@ -281,16 +401,18 @@ function confirm(p: Packet) {
 }
 function send() {
   if (!pending.value || stale.value || mode.value !== '确认发送') return
-  close()
-  emit('send',pending.value.hex,pending.value.generation)
+  const payload = pending.value
   pending.value = undefined
+  close(false)
+  emit('send',payload.hex,payload.generation)
 }
 </script>
 
 <template>
   <div v-if="open && floating" class="libraryBackdrop" @click="collapse" />
   <div id="library" role="complementary" aria-label="报文库" :inert="!open"
-    :class="{ open, floating, moving:moves && !dragging, resizing:dragging }" @keydown.esc.stop="collapse">
+    :class="{ open, floating, moving:moves && animating && !dragging, resizing:dragging }"
+    @transitionend.self="animating = false" @keydown.esc.stop="collapse">
     <div class="libraryBody">
       <div id="libraryGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整报文库宽度"
         :aria-valuemin="260" :aria-valuemax="max" :aria-valuenow="width" data-tip="左右拖动调整宽度，双击还原"
@@ -299,25 +421,27 @@ function send() {
       <div class="bar">
         <h2>报文库</h2>
         <button id="newPacket" class="icon" aria-label="新建报文" data-tip="新建报文" @click="edit()"><Icon name="plus"/></button>
-        <button id="libraryOptions" class="icon dots" aria-label="管理报文库" data-tip="管理报文库" @click="show('管理报文库')">⋯</button>
+        <button id="libraryOptions" class="icon dots" aria-label="管理报文库" data-tip="管理报文库" @click="show('管理报文库')"><Icon name="more"/></button>
         <button v-if="floating" class="icon" aria-label="收起报文库" data-tip="收起报文库" @click="collapse"><Icon name="close"/></button>
       </div>
       <label class="librarySearch"><Icon name="search"/><input id="libraryQuery" v-model="view.query" type="search"
-        aria-label="搜索报文库" placeholder="搜索名称或 HEX" /></label>
+        aria-label="搜索报文库" placeholder="搜索名称或 HEX" @keydown.esc="onQueryEsc" /></label>
       <div v-if="storageError" class="bad" role="alert">{{ storageError }}</div>
-      <div ref="list" class="libraryList" @dragend="source = undefined">
+      <div ref="list" class="libraryList" @dragend="endMove" @dragleave="leave">
         <div v-for="f in visible" :key="f.id" class="libraryGroup">
           <div class="folderLine" :class="{chosen:f.id===view.folder && !view.packet}"
-            :draggable="!view.query" @dragstart="startMove($event,f)" @dragover.prevent @drop.prevent="drop(f)">
+            :data-drop="hint?.id===f.id ? hint.edge : undefined"
+            :draggable="!searching" @dragstart="startMove($event,f)" @dragover="over($event,f)" @drop.prevent="drop($event,f)">
             <button class="folderName" :aria-expanded="expanded(f)" :aria-label="f.name" @click="fold(f)">
-              <Icon :name="expanded(f)?'down':'next'"/><Icon v-if="f.id" name="folder"/><span>{{ f.name }}</span><small>{{ f.packets.length }}</small>
+              <Icon name="next" class="folderChevron"/><Icon v-if="f.id" name="folder"/><span>{{ f.name }}</span><small>{{ f.packets.length }}</small>
             </button>
-            <button class="icon dots" :aria-label="f.name+' 文件夹操作'" data-tip="文件夹操作" @click="select(f);show('文件夹操作')">⋯</button>
+            <button class="icon dots" :aria-label="f.name+' 文件夹操作'" data-tip="文件夹操作" @click="select(f);show('文件夹操作')"><Icon name="more"/></button>
           </div>
           <template v-if="expanded(f)">
             <button v-for="p in f.packets" :key="p.id" class="libraryItem" :class="{chosen:p.id===view.packet}"
-              :aria-pressed="p.id===view.packet" :data-tip="p.note || p.name" :draggable="!view.query"
-              @dragstart="startMove($event,f,p)" @dragover.prevent @drop.prevent="drop(f,p)"
+              :data-drop="hint?.id===p.id ? hint.edge : undefined"
+              :aria-pressed="p.id===view.packet" :data-tip="p.note || p.name" :draggable="!searching"
+              @dragstart="startMove($event,f,p)" @dragover="over($event,f,p)" @drop.prevent="drop($event,f,p)"
               @click="select(f,p)" @dblclick="fill(p)" @contextmenu.prevent="select(f,p);show('报文操作')">
               <span>{{ p.name }}</span>
             </button>
@@ -328,21 +452,21 @@ function send() {
       </div>
       <div v-if="selected" class="packetDetail">
         <div class="bar"><strong>{{ selected.name }}</strong>
-          <button id="packetOptions" class="icon dots" aria-label="报文操作" data-tip="报文操作" @click="show('报文操作')">⋯</button>
+          <button id="packetOptions" class="icon dots" aria-label="报文操作" data-tip="报文操作" @click="show('报文操作')"><Icon name="more"/></button>
         </div>
         <div v-if="selected.note" class="packetNote">{{ selected.note }}</div>
         <code id="libraryHex" class="packetHex" tabindex="0">{{ selected.hex }}</code>
         <div class="libraryActions">
-          <button id="packetFill" class="primary" :disabled="locked(s)" @click="fill(selected)">填入</button>
-          <button id="packetSend" :disabled="unavailable" @click="confirm(selected)">发送</button>
+          <button id="packetFill" class="primary" :disabled="locked(s)" :data-tip="fillTip" @click="fill(selected)">填入</button>
+          <button id="packetSend" :disabled="unavailable" :data-tip="sendPacketTip" @click="confirm(selected)">发送</button>
         </div>
       </div>
     </div>
   </div>
   <input type="file" hidden ref="file" id="libraryFile" accept=".json,application/json" @change="readFile"/>
-  <dialog id="libraryDialog" ref="dialog" aria-labelledby="libraryTitle" @cancel.prevent="close">
+  <dialog id="libraryDialog" ref="dialog" aria-labelledby="libraryTitle" @cancel.prevent="close()">
     <div class="bar"><h2 id="libraryTitle">{{ mode }}</h2>
-      <button class="icon" aria-label="关闭" data-tip="关闭" @click="close"><Icon name="close"/></button>
+      <button class="icon" aria-label="关闭" data-tip="关闭" @click="close()"><Icon name="close"/></button>
     </div>
     <div v-if="mode==='管理报文库'" class="libraryMenu">
       <button @click="editFolder()">新建文件夹</button>
@@ -351,50 +475,53 @@ function send() {
     </div>
     <div v-else-if="packetAction || mode==='文件夹操作'" class="libraryMenu">
       <template v-if="packetAction && selected">
-        <button @click="edit(selected)">编辑报文</button>
+        <button @click="edit(selected)">编辑</button>
         <button @click="copyHex">复制报文</button>
         <button @click="edit(selected,true)">创建副本</button>
       </template>
-      <template v-else>
+      <template v-else-if="!packetAction">
         <button @click="edit()">新建报文</button>
         <button v-if="group.id" @click="editFolder(true)">重命名文件夹</button>
         <button @click="download(group)">导出当前文件夹</button>
       </template>
-      <button :disabled="position<=0" @click="step(-1)">上移</button>
-      <button :disabled="position>=(packetAction?group.packets.length:folders.length)-1" @click="step(1)">下移</button>
-      <button v-if="packetAction || group.id" class="bad" @click="show(packetAction?'删除报文':'删除文件夹')">删除</button>
+      <button :disabled="searching || position<=0" @click="step(-1)">上移</button>
+      <button :disabled="searching || position>=(packetAction?group.packets.length:folders.length)-1" @click="step(1)">下移</button>
+      <button v-if="(packetAction && selected) || (!packetAction && group.id)" class="dangerBtn" @click="show(packetAction?'删除报文':'删除文件夹')">删除</button>
     </div>
     <form v-else-if="editing || mode==='新建文件夹' || mode==='重命名文件夹'" @submit.prevent="save">
-      <label>名称<input id="packetName" v-model="draft.name" maxlength="80" data-initial autocomplete="off"/></label>
+      <label>名称<input id="packetName" v-model="draft.name" maxlength="80" data-initial autocomplete="off"
+        :aria-invalid="invalidField==='name' || undefined" @input="clearError"/></label>
       <template v-if="editing">
-        <label>文件夹<select id="packetFolder" v-model="draft.folder">
+        <label>文件夹<select id="packetFolder" v-model="draft.folder" @change="clearError">
           <option v-for="f in folders" :key="f.id" :value="f.id">{{ f.name }}</option>
           <option :value="null">＋ 新建文件夹</option>
         </select></label>
-        <label v-if="draft.folder===null">文件夹名称<input id="newPacketFolder" v-model="draft.newFolder" maxlength="80"/></label>
-        <label>原始十六进制<textarea id="packetText" class="mono" v-model="draft.hex" spellcheck="false" rows="4"/></label>
-        <label>备注<input id="packetNote" v-model="draft.note" maxlength="1000"/></label>
+        <label v-if="draft.folder===null">文件夹名称<input id="newPacketFolder" v-model="draft.newFolder" maxlength="80"
+          :aria-invalid="invalidField==='newFolder' || undefined" @input="clearError"/></label>
+        <label>原始十六进制<textarea id="packetText" class="mono" v-model="draft.hex" spellcheck="false" rows="4"
+          :aria-invalid="invalidField==='hex' || undefined" @input="clearError"/></label>
+        <label>备注<input id="packetNote" v-model="draft.note" maxlength="1000" @input="clearError"/></label>
       </template>
-      <div class="libraryActions"><button type="button" @click="close">取消</button><button class="primary" id="packetSave">保存</button></div>
+      <div class="actions"><button type="button" @click="close()">取消</button><button class="primary" id="packetSave">保存</button></div>
     </form>
     <template v-else-if="mode==='确认发送' && pending">
       <strong>{{ pending.name }}</strong>
       <p>{{ s.protocol }}　{{ pending.address }}</p>
       <code class="packetHex" tabindex="0">{{ pending.hex }}</code>
-      <p v-if="stale" class="bad">连接已变更，请重新确认</p>
-      <p v-else>原样发送　{{ (pending.hex.length+1)/3 }} 字节</p>
-      <div class="libraryActions"><button data-initial @click="close">取消</button>
+      <p>原样发送　{{ (pending.hex.length+1)/3 }} 字节</p>
+      <p v-if="stale" class="bad" role="alert">{{ staleReason }}</p>
+      <div class="actions"><button data-initial @click="close()">取消</button>
         <button id="packetConfirm" class="primary" :disabled="stale" @click="send">确认发送</button></div>
     </template>
     <template v-else-if="mode==='导入报文库'">
       <p v-if="incoming">共 {{ incoming.folders.reduce((n,f)=>n+f.packets.length,0) }} 条报文。同名文件夹合并，已有的相同报文会跳过。</p>
-      <div class="libraryActions"><button data-initial @click="close">取消</button>
+      <div class="actions"><button data-initial @click="close()">取消</button>
         <button class="primary" :disabled="!incoming" @click="importLibrary">导入</button></div>
     </template>
     <template v-else>
       <p v-if="mode==='删除文件夹'">删除「{{ group.name }}」？其中的报文将移至「未分类」。</p>
       <p v-else>删除「{{ selected?.name }}」？</p>
-      <div class="libraryActions"><button data-initial @click="close">取消</button><button class="bad" @click="remove">删除</button></div>
+      <div class="actions"><button data-initial @click="close()">取消</button><button class="dangerBtn" @click="remove">删除</button></div>
     </template>
     <div v-if="error" class="bad" role="alert">{{ error }}</div>
   </dialog>

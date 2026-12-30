@@ -31,6 +31,7 @@ export const paths = {
   TX:'M3 3L22 12L3 21L6 12ZM6 12H22',RX:'M3 12V20H21V12M3 13H8L10 16H14L16 13H21M12 2V11M8 7L12 11L16 7',
   spin:'M21 12A9 9 0 1 1 12 3',
   home: 'M3 10L12 3L21 10V21H15V14H9V21H3Z',
+  more: 'M5 12H5.1M12 12H12.1M19 12H19.1',
 } as const
 
 export type Glyph = keyof typeof paths

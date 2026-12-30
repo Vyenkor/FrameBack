@@ -64,5 +64,9 @@ describe('confirmed library send',()=>{
     expect(s.raw).toBe('11')
     expect(s.autoCRC).toBe(true)
     expect(s.busy).toBe(false)
+    if (reason === 'switched' || reason === 'disconnected') {
+      expect(s.result).toBe('')
+      expect(s.resultNote).toBe('')
+    }
   })
 })
