@@ -117,6 +117,16 @@ public sealed class DesktopBridge(Action<string> post, Action<string> window,
                 if (current?.Waiting == true) throw new InvalidOperationException("等待回复");
                 Reply(cmd, session.Edit(cmd));
                 return Task.CompletedTask;
+            case "monitorSend":
+                if (current?.Link is null || current.Generation != cmd.Generation)
+                    throw new InvalidOperationException(session.Protocol == "TCP" ? "请先连接" : "请先打开串口");
+                if (current.Waiting) throw new InvalidOperationException("等待回复");
+                if (cmd.Fields is null || cmd.Fields.Fn is not ("1" or "2" or "3" or "4"))
+                    throw new ArgumentException("变量监控只支持读取功能码");
+                var monitorPreview = FrameBack.Protocol.Modbus.Build(session.Protocol, cmd.Fields);
+                if (monitorPreview.Error is not null) throw new ArgumentException(monitorPreview.Error);
+                current.Waiting = true;
+                return SendAsync(cmd, current, (Convert.FromHexString(monitorPreview.Hex.Replace(" ", "")), false, false));
             case "send":
                 if (current?.Link is null || current.Generation != cmd.Generation)
                     throw new InvalidOperationException(session.Protocol == "TCP" ? "请先连接" : "请先打开串口");

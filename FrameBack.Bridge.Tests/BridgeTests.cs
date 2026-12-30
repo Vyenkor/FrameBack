@@ -133,6 +133,27 @@ public sealed class BridgeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MonitorSendBuildsOneReadWithoutConsumingDraft()
+    {
+        using var client = await Connect();
+        await Call(new { id = 3, action = "monitorSend", session = "s1", generation = 2,
+            fields = new { unit = "1", station = "", fn = "6", addr = "0", qty = "1", value = "1", coil = "", tid = 9 } }, "变量监控只支持读取功能码");
+        await Call(new { id = 4, action = "monitorSend", session = "s1", generation = 2,
+            fields = new { unit = "1", station = "", fn = "3", addr = "0", qty = "2", value = "", coil = "", tid = 9 } });
+
+        var peer = client.GetStream();
+        var received = new byte[12];
+        await peer.ReadExactlyAsync(received).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("000900000006010300000002", Convert.ToHexString(received));
+        Assert.Equal("00 09 00 00 00 06 01 03 00 00 00 02", (await Event("tx")).GetProperty("hex").GetString());
+        await peer.WriteAsync(Convert.FromHexString("00090000000701030400010002"));
+        var rx = await Event("rx");
+        Assert.Equal("reply", rx.GetProperty("status").GetString());
+        Assert.Equal("00 09 00 00 00 07 01 03 04 00 01 00 02", rx.GetProperty("matchedHex").GetString());
+        await Call(new { id = 5, action = "disconnect", session = "s1", generation = 2 });
+    }
+
+    [Fact]
     public async Task ReconnectedSessionRejectsOldConnectionAndReleasesOnClose()
     {
         using var first = await Connect();

@@ -40,12 +40,12 @@ internal sealed class ReplyTracker(bool tcp)
             var body = tcp ? data[6..] : data[..^2];
             int size = -1;
             uint? echo = null;
-            if (body.Length == 6)
+            if (body.Length >= 6)
             {
                 var quantity = Word(body[4..]);
                 if (body[1] is 1 or 2) size = (quantity + 7) / 8;
                 if (body[1] is 3 or 4) size = quantity * 2;
-                if (body[1] is 5 or 6) echo = BinaryPrimitives.ReadUInt32BigEndian(body[2..]);
+                if (body[1] is 5 or 6 or 15 or 16) echo = BinaryPrimitives.ReadUInt32BigEndian(body[2..]);
             }
             return new(tcp ? Word(data) : 0, body[0], body[1], size, echo);
         }

@@ -158,17 +158,58 @@ public sealed class ModbusTests
     }
 
     [Theory]
-    [InlineData("TCP", "00 01 00 00 00 05 01 03 00 00 00 02", "报文头的长度字段应为 00 06")]
+    [InlineData("TCP", "00 01 00 00 00 05 01 03 00 00 00 02", "报文头长度与请求字节数不一致")]
     [InlineData("TCP", "00 01 00 01 00 06 01 03 00 00 00 02", "协议标识应为 00 00")]
     [InlineData("RTU", "01 03 00 00 00 02 C5 0B", "CRC 应为 C4 0B")]
     [InlineData("RTU", "01 05 00 00 12 34 00 00", "线圈值应为 FF 00（开）或 00 00（关）")]
-    [InlineData("TCP", "00 01 00 00 00 06 01 07 00 00 00 02", "辅助组帧支持 01 至 06，其他功能码请用原始报文")]
-    [InlineData("TCP", "00 01 00 00 00 06 01 03 00 00 00", "TCP 请求应为 12 字节，当前 11 字节")]
+    [InlineData("TCP", "00 01 00 00 00 06 01 07 00 00 00 02", "辅助组帧支持 01 至 06、0F 和 10，其他功能码请用原始报文")]
+    [InlineData("TCP", "00 01 00 00 00 06 01 03 00 00 00", "TCP 请求至少为 12 字节，当前 11 字节")]
     public void Decode_checks_protocol_headers_crc_and_request_shape(string protocol, string text, string error)
     {
         var result = Modbus.Decode(protocol, text);
         Assert.Equal(error, result.Error);
         Assert.Null(result.Fields);
+    }
+
+    [Fact]
+    public void Build_and_decode_write_multiple_registers()
+    {
+        var fields = Fields("TCP", "1", "16", "", "", "10,20", addr: "96", tid: 42);
+        var result = Modbus.Build("TCP", fields);
+        Assert.Null(result.Error);
+        Assert.Equal("00 2A 00 00 00 0B 01 10 00 60 00 02 04 00 0A 00 14", result.Hex);
+        Assert.Equal("2", result.Fields!.Qty);
+
+        var decoded = Modbus.Decode("TCP", result.Hex.ToLowerInvariant());
+        Assert.Null(decoded.Error);
+        Assert.Equal(result.Fields, decoded.Fields);
+        Assert.Equal("10,20", decoded.Fields!.Value);
+    }
+
+    [Fact]
+    public void Build_and_decode_write_multiple_coils_packs_lsb_first()
+    {
+        var fields = Fields("RTU", "5", "15", "", "", "1,0,1,1,0,0,1,1,1", addr: "80", tid: 0);
+        var result = Modbus.Build("RTU", fields);
+        Assert.Null(result.Error);
+        Assert.StartsWith("05 0F 00 50 00 09 02 CD 01", result.Hex);
+        Assert.Equal("9", result.Fields!.Qty);
+
+        var decoded = Modbus.Decode("RTU", result.Hex.Replace(" ", ""));
+        Assert.Null(decoded.Error);
+        Assert.Equal(result.Fields, decoded.Fields);
+        Assert.Equal("1,0,1,1,0,0,1,1,1", decoded.Fields!.Value);
+    }
+
+    [Theory]
+    [InlineData("15", "2", "线圈值只允许 0 或 1，用逗号分隔")]
+    [InlineData("16", "65536", "寄存器值只允许 0 至 65535 的整数，用逗号分隔")]
+    [InlineData("16", "", "请输入寄存器值，用逗号分隔")]
+    public void Build_validates_multiple_write_values(string fn, string value, string error)
+    {
+        var result = Modbus.Build("TCP", Fields("TCP", "1", fn, "", "", value));
+        Assert.Equal(error, result.Error);
+        Assert.Equal("value", result.InvalidField);
     }
 
     private static FrameFields Fields(string protocol, string unit, string fn, string qty, string coil, string value, string addr = "0", int tid = 42, string station = "1") =>

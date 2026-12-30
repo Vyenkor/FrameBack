@@ -8,6 +8,8 @@ public sealed record Preview(string Hex, int Length, FrameFields? Fields, string
 
 public static class Modbus
 {
+    private static readonly char[] ValueSeparators = [',', '，', '、', ' ', '\t', '\r', '\n'];
+
     public static ushort Crc16(ReadOnlySpan<byte> data)
     {
         ushort crc = 0xFFFF;
@@ -59,27 +61,75 @@ public static class Modbus
             return Invalid("", 0, isTcp ? "单元标识范围为 0 至 255" : "站号范围为 1 至 247", isTcp ? "unit" : "station");
         if (!isTcp && unit == 0)
             return Invalid("", 0, "站号范围为 1 至 247", "station");
-        if (!int.TryParse(fields.Fn, NumberStyles.None, CultureInfo.InvariantCulture, out var function) || function is < 1 or > 6)
-            return Invalid("", 0, "辅助组帧支持 01 至 06，其他功能码请用原始报文", "fn");
+        if (!int.TryParse(fields.Fn, NumberStyles.None, CultureInfo.InvariantCulture, out var function) || !Supported(function))
+            return Invalid("", 0, "辅助组帧支持 01 至 06、0F 和 10，其他功能码请用原始报文", "fn");
         if (!TryNumber(fields.Addr, out var address, 0, 65535))
             return Invalid("", 0, "请输入 0 至 65535 的整数地址", "addr");
 
-        var argument = 0;
+        var quantity = 0;
+        var data = new List<byte>();
+        var singleArgument = 0;
         if (function < 5)
         {
             var maximum = Math.Min(function < 3 ? 2000 : 125, 65536 - address);
-            if (!TryNumber(fields.Qty, out argument, 1, maximum))
+            if (!TryNumber(fields.Qty, out quantity, 1, maximum))
                 return Invalid("", 0, "当前地址可读取的数量为 1 至 " + maximum.ToString(CultureInfo.InvariantCulture), "qty");
         }
         else if (function == 5)
         {
             if (fields.Coil is not ("0" or "1"))
                 return Invalid("", 0, "请选择开或关", "coil");
-            argument = fields.Coil == "1" ? 0xFF00 : 0;
+            singleArgument = fields.Coil == "1" ? 0xFF00 : 0;
         }
-        else if (!TryNumber(fields.Value, out argument, 0, 65535))
+        else if (function == 6)
         {
-            return Invalid("", 0, "请输入 0 至 65535 的整数值", "value");
+            if (!TryNumber(fields.Value, out singleArgument, 0, 65535))
+                return Invalid("", 0, "请输入 0 至 65535 的整数值", "value");
+        }
+        else
+        {
+            var tokens = fields.Value.Split(ValueSeparators, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0)
+                return Invalid("", 0, function == 15 ? "请输入线圈值，用逗号分隔" : "请输入寄存器值，用逗号分隔", "value");
+            quantity = tokens.Length;
+            var maximum = Math.Min(function == 15 ? 1968 : 123, 65536 - address);
+            if (quantity > maximum)
+                return Invalid("", 0, "当前地址可写入的数量为 1 至 " + maximum.ToString(CultureInfo.InvariantCulture), "value");
+
+            if (function == 15)
+            {
+                var packed = new byte[(quantity + 7) / 8];
+                for (var i = 0; i < tokens.Length; i++)
+                {
+                    if (tokens[i] is not ("0" or "1"))
+                        return Invalid("", 0, "线圈值只允许 0 或 1，用逗号分隔", "value");
+                    if (tokens[i] == "1") packed[i / 8] |= (byte)(1 << (i % 8));
+                }
+                data.Add((byte)packed.Length);
+                data.AddRange(packed);
+            }
+            else
+            {
+                var values = new List<byte>();
+                foreach (var token in tokens)
+                {
+                    if (!TryNumber(token, out var value, 0, 65535))
+                        return Invalid("", 0, "寄存器值只允许 0 至 65535 的整数，用逗号分隔", "value");
+                    AddWord(values, value);
+                }
+                data.Add((byte)values.Count);
+                data.AddRange(values);
+            }
+        }
+
+        var pdu = new List<byte> { (byte)function };
+        AddWord(pdu, address);
+        if (function < 5) AddWord(pdu, quantity);
+        else if (function is 5 or 6) AddWord(pdu, singleArgument);
+        else
+        {
+            AddWord(pdu, quantity);
+            pdu.AddRange(data);
         }
 
         var bytes = new List<byte>();
@@ -88,16 +138,16 @@ public static class Modbus
             if (fields.Tid is < 0 or > 65535)
                 return Invalid("", 0, "事务编号范围为 0 至 65535", "frame");
             AddWord(bytes, fields.Tid);
-            bytes.AddRange([0, 0, 0, 6, (byte)unit]);
+            AddWord(bytes, 0);
+            AddWord(bytes, pdu.Count + 1);
+            bytes.Add((byte)unit);
         }
         else
         {
             bytes.Add((byte)unit);
         }
 
-        bytes.Add((byte)function);
-        AddWord(bytes, address);
-        AddWord(bytes, argument);
+        bytes.AddRange(pdu);
         if (!isTcp)
         {
             var crc = Crc16(bytes.ToArray());
@@ -110,9 +160,10 @@ public static class Modbus
             isTcp ? "" : unit.ToString(CultureInfo.InvariantCulture),
             function.ToString(CultureInfo.InvariantCulture),
             address.ToString(CultureInfo.InvariantCulture),
-            function < 5 ? argument.ToString(CultureInfo.InvariantCulture) : "",
+            function < 5 || function is 15 or 16 ? quantity.ToString(CultureInfo.InvariantCulture) : "",
             function == 5 ? fields.Coil : "",
-            function == 6 ? argument.ToString(CultureInfo.InvariantCulture) : "",
+            function == 6 ? singleArgument.ToString(CultureInfo.InvariantCulture) :
+                function is 15 or 16 ? string.Join(',', fields.Value.Split(ValueSeparators, StringSplitOptions.RemoveEmptyEntries)) : "",
             isTcp ? fields.Tid : 0);
         return Valid(bytes.ToArray(), resultFields);
     }
@@ -125,53 +176,102 @@ public static class Modbus
             return Invalid("", 0, error!, "raw");
 
         var isTcp = protocol == "TCP";
-        var expectedLength = isTcp ? 12 : 8;
-        if (bytes.Length != expectedLength)
-            return Invalid(Format(bytes), bytes.Length, protocol + " 请求应为 " + expectedLength + " 字节，当前 " + bytes.Length + " 字节", "frame");
+        var minimum = isTcp ? 12 : 8;
+        if (bytes.Length < minimum)
+            return Invalid(Format(bytes), bytes.Length, protocol + " 请求至少为 " + minimum + " 字节，当前 " + bytes.Length + " 字节", "frame");
 
         var offset = isTcp ? 6 : 0;
         if (isTcp)
         {
             if (ReadWord(bytes, 2) != 0)
                 return Invalid(Format(bytes), bytes.Length, "协议标识应为 00 00", "frame");
-            if (ReadWord(bytes, 4) != 6)
-                return Invalid(Format(bytes), bytes.Length, "报文头的长度字段应为 00 06", "frame");
+            if (bytes.Length != 6 + ReadWord(bytes, 4))
+                return Invalid(Format(bytes), bytes.Length, "报文头长度与请求字节数不一致", "frame");
         }
-
+        var pduLength = bytes.Length - offset - (isTcp ? 0 : 2);
+        if (pduLength < 5)
+            return Invalid(Format(bytes), bytes.Length, "请求数据不完整", "frame");
         var function = bytes[offset + 1];
-        if (function is < 1 or > 6)
-            return Invalid(Format(bytes), bytes.Length, "辅助组帧支持 01 至 06，其他功能码请用原始报文", "fn");
+        if (!Supported(function))
+            return Invalid(Format(bytes), bytes.Length, "辅助组帧支持 01 至 06、0F 和 10，其他功能码请用原始报文", "fn");
 
         var unit = bytes[offset];
         var address = ReadWord(bytes, offset + 2);
         var argument = ReadWord(bytes, offset + 4);
-        if (function == 5 && argument is not (0 or 0xFF00))
-            return Invalid(Format(bytes), bytes.Length, "线圈值应为 FF 00（开）或 00 00（关）", "coil");
+        var quantity = "";
+        var coil = "";
+        var value = "";
+        if (function < 5)
+        {
+            if (pduLength != 6) return Invalid(Format(bytes), bytes.Length, "读取请求应为 6 字节数据", "frame");
+            quantity = argument.ToString(CultureInfo.InvariantCulture);
+        }
+        else if (function == 5)
+        {
+            if (pduLength != 6) return Invalid(Format(bytes), bytes.Length, "写入请求应为 6 字节数据", "frame");
+            if (argument is not (0 or 0xFF00))
+                return Invalid(Format(bytes), bytes.Length, "线圈值应为 FF 00（开）或 00 00（关）", "coil");
+            coil = argument == 0xFF00 ? "1" : "0";
+        }
+        else if (function == 6)
+        {
+            if (pduLength != 6) return Invalid(Format(bytes), bytes.Length, "写入请求应为 6 字节数据", "frame");
+            value = argument.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            if (pduLength < 7) return Invalid(Format(bytes), bytes.Length, "批量写入请求缺少字节数", "frame");
+            quantity = argument.ToString(CultureInfo.InvariantCulture);
+            var byteCount = bytes[offset + 6];
+            if (pduLength != 7 + byteCount)
+                return Invalid(Format(bytes), bytes.Length, "批量写入的字节数与请求长度不一致", "frame");
+            var expectedBytes = function == 15 ? (argument + 7) / 8 : argument * 2;
+            if (byteCount != expectedBytes)
+                return Invalid(Format(bytes), bytes.Length, "批量写入的字节数应为 " + expectedBytes.ToString(CultureInfo.InvariantCulture), "frame");
+
+            var values = new List<string>();
+            if (function == 15)
+            {
+                for (var i = 0; i < argument; i++)
+                    values.Add((bytes[offset + 7 + i / 8] & (1 << (i % 8))) != 0 ? "1" : "0");
+            }
+            else
+            {
+                for (var i = 0; i < argument; i++)
+                    values.Add(ReadWord(bytes, offset + 7 + i * 2).ToString(CultureInfo.InvariantCulture));
+            }
+            value = string.Join(',', values);
+        }
+
         var fields = new FrameFields(
             isTcp ? unit.ToString(CultureInfo.InvariantCulture) : "",
             isTcp ? "" : unit.ToString(CultureInfo.InvariantCulture),
             function.ToString(CultureInfo.InvariantCulture),
             address.ToString(CultureInfo.InvariantCulture),
-            function < 5 ? argument.ToString(CultureInfo.InvariantCulture) : "",
-            function == 5 && argument == 0xFF00 ? "1" : function == 5 ? "0" : "",
-            function == 6 ? argument.ToString(CultureInfo.InvariantCulture) : "",
+            quantity,
+            coil,
+            value,
             isTcp ? ReadWord(bytes, 0) : 0);
 
         var checkedFields = Build(protocol, fields);
         if (checkedFields.Error is not null)
             return Invalid(Format(bytes), bytes.Length, checkedFields.Error, checkedFields.InvalidField);
-        if (!isTcp)
+        if (!isTcp && !HasValidCrc(bytes))
         {
-            var expectedCrc = Crc16(bytes.AsSpan(0, 6));
-            if (bytes[6] != (byte)expectedCrc || bytes[7] != (byte)(expectedCrc >> 8))
-            {
-                var crcHex = Format([(byte)expectedCrc, (byte)(expectedCrc >> 8)]);
-                return Invalid(Format(bytes), bytes.Length, "CRC 应为 " + crcHex, "frame");
-            }
+            var expectedCrc = Crc16(bytes.AsSpan(0, bytes.Length - 2));
+            var crcHex = Format([(byte)expectedCrc, (byte)(expectedCrc >> 8)]);
+            return Invalid(Format(bytes), bytes.Length, "CRC 应为 " + crcHex, "frame");
         }
-
+        if (checkedFields.Hex != Format(bytes))
+            return Invalid(Format(bytes), bytes.Length, "请求字节与参数不一致", "frame");
         return Valid(bytes, fields);
     }
+
+    private static bool Supported(int function) => function is >= 1 and <= 6 or 15 or 16;
+
+    private static bool HasValidCrc(byte[] bytes) => bytes.Length >= 4 &&
+        bytes[^2] == (byte)Crc16(bytes.AsSpan(0, bytes.Length - 2)) &&
+        bytes[^1] == (byte)(Crc16(bytes.AsSpan(0, bytes.Length - 2)) >> 8);
 
     private static bool TryParseHex(string text, out byte[] bytes, out string? error)
     {
