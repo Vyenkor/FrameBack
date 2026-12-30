@@ -55,6 +55,7 @@ import { code, fnName, size, csv, metrics, type Round } from './transactions'
 import { minimum, roundWidths, roundLayout, changeRoundWidth } from './columnLayout'
 const raw = computed(()=>state.raw || state.comparing)
 const filtered = computed(()=>!!(state.search || (raw.value ? state.filters.some(Boolean) : state.fc || state.outcome)))
+const metricsLabel = computed(() => state.metricsOpen ? '收起通讯统计' : '展开通讯统计')
 const stats = computed(()=>metrics(s.rounds))
 const last = computed(()=>s.rounds.at(-1)?.state)
 const counters = computed<[string,string|number,string?][]>(()=>[
@@ -159,6 +160,7 @@ function jump() {
   const el = grid.value
   if (!el) return
   el.scrollTop = el.scrollHeight
+  s.scroll = el.scrollTop
   s.follow = true
   s.unread = false
 }
@@ -166,6 +168,9 @@ function jump() {
 function onScroll() {
   const el = grid.value
   if (!el) return
+  // A queued scroll from jump() can arrive after the next drawer animation
+  // frame has shortened the grid. Only a changed position can cancel follow.
+  if (s.follow && el.scrollTop === s.scroll) return
   s.scroll = el.scrollTop
   if (isSelectedText()) return
   s.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 3
@@ -374,13 +379,9 @@ onBeforeUnmount(() => {
 <template>
   <section id="logPanel" class="log">
     <span v-if="s.resultNote" class="connectionStatus" id="resultNote" role="status">{{ s.resultNote }}</span>
-    <div id="metrics" aria-label="通讯统计">
-      <h2><Icon name="log"/>报文<i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i></h2>
-      <span v-for="[name,value,color] in counters" :key="name"><i v-if="color" class="pip" :class="color"/>{{ name }}<b>{{ value }}</b></span>
-      <span title="发送和接收字节数"><b class="volume TX" :aria-label="'发送 '+volume.tx+' 字节'"><Icon name="TX"/>{{ volume.tx }}</b><b class="volume RX" :aria-label="'接收 '+volume.rx+' 字节'"><Icon name="RX"/>{{ volume.rx }}</b>字节</span>
-    </div>
     <div id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</div>
     <div id="streamTools">
+      <h2><Icon name="log"/>报文<i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i></h2>
       <div class="segment"><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button></div>
       <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
       <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters()">清除筛选</button>
@@ -443,7 +444,20 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </div>
-    <button id="jump" aria-label="跳至最新报文" data-tip="跳至最新报文" :hidden="!s.unread" @click="jump"><Icon name="RX" /></button>
+    <div id="metricsDrawer" :class="{ open: state.metricsOpen }">
+      <button id="toggleMetrics" :aria-expanded="state.metricsOpen" aria-controls="metrics"
+        :aria-label="metricsLabel" :data-tip="metricsLabel"
+        @click="state.metricsOpen = !state.metricsOpen" @keydown.esc="state.metricsOpen = false">
+        <Icon name="down" />
+      </button>
+      <div class="metricsClip" :inert="!state.metricsOpen">
+        <div id="metrics" role="group" aria-label="通讯统计">
+          <span v-for="[name,value,color] in counters" :key="name"><i v-if="color" class="pip" :class="color"/>{{ name }}<b>{{ value }}</b></span>
+          <span title="发送和接收字节数"><b class="volume TX" :aria-label="'发送 '+volume.tx+' 字节'"><Icon name="TX"/>{{ volume.tx }}</b><b class="volume RX" :aria-label="'接收 '+volume.rx+' 字节'"><Icon name="RX"/>{{ volume.rx }}</b>字节</span>
+        </div>
+      </div>
+      <button id="jump" aria-label="跳至最新报文" data-tip="跳至最新报文" :hidden="!s.unread" @click="jump"><Icon name="RX" /></button>
+    </div>
     <form v-if="filterOpen !== null" id="filterBox" :style="{ left: `${filterPosition.left}px`, top: `${filterPosition.top}px` }"
       @submit.prevent="applyFilter">
       <label>{{ ['时间', '方向', '十六进制原文'][filterOpen] }}

@@ -157,7 +157,33 @@ export async function compactReference(page) {
     body:has(#linkCard:not([hidden])) #sim{margin-left:0}
   `})
   await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
+  await page.addStyleTag({ path: path.join(root, 'web/src/message-tools.css') })
   await page.evaluate(() => {
+    const totals = document.querySelector('#metrics')
+    const tools = document.querySelector('#streamTools')
+    const drawer = document.createElement('div')
+    drawer.id = 'metricsDrawer'
+    drawer.innerHTML = '<button id="toggleMetrics" aria-expanded="false">' + icon('down') +
+      '</button><div class="metricsClip" inert></div>'
+    document.querySelector('#grid').after(drawer)
+    drawer.lastElementChild.append(totals)
+    drawer.append(document.querySelector('#jump'))
+    const toggle = drawer.querySelector('button')
+    toggle.onclick = () => {
+      const open = drawer.classList.toggle('open')
+      drawer.querySelector('.metricsClip').inert = !open
+      toggle.setAttribute('aria-expanded',String(open))
+    }
+    // Graphite redraws the title and last result together with the counters.
+    const moveTitle = () => {
+      const title = totals.querySelector('h2')
+      if (!title) return
+      tools.querySelector('h2')?.remove()
+      tools.prepend(title)
+    }
+    new MutationObserver(moveTitle).observe(totals, {childList:true})
+    moveTitle()
+
     // The historical preview rebuilds the header every time it filters.
     const head = document.querySelector('#head')
     const original = document.querySelector('#resultFilter')

@@ -1,0 +1,92 @@
+#streamTools {
+  flex: none;
+  padding-block: 10px;
+}
+#streamTools h2 {
+  gap: 7px;
+  margin-right: 6px;
+  font-size: 16px;
+}
+#streamTools .packetSearch { min-width: 96px; }
+#streamTools > button, #streamTools .segment { flex: none; }
+
+/* Keep the last row and horizontal scrollbar clear of the handle. */
+#logPanel { --handle-height: 8px; flex: 1 0 auto; }
+#grid { flex: 1 0 116px; margin-bottom: var(--handle-height); }
+#metricsDrawer #jump { bottom: calc(100% + 32px); }
+#metricsDrawer {
+  --surface: #f6f7f8;
+  --edge: #dadde1;
+  --duration: 120ms;
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-rows: 0fr;
+}
+#metricsDrawer.open {
+  --duration: 160ms;
+  grid-template-rows: 1fr;
+}
+#toggleMetrics {
+  position: absolute;
+  z-index: 3;
+  bottom: 100%;
+  left: calc(50% - 32px);
+  width: 64px;
+  height: var(--handle-height);
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: var(--surface);
+  color: var(--muted);
+  transform: none;
+}
+#toggleMetrics::before { content: ""; position: absolute; inset: -1px -10px 0; }
+#toggleMetrics:hover { background: #e9ebee; color: var(--blue); }
+#toggleMetrics:focus-visible { outline-offset: -2px; }
+#toggleMetrics svg { width: 14px; height: 14px; scale: 1 .66; pointer-events: none; rotate: 180deg; }
+.open > #toggleMetrics { bottom: calc(100% - 1px); }
+.open > #toggleMetrics svg { rotate: 0deg; }
+.metricsClip {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+#metrics {
+  max-width: calc(100% - 24px);
+  justify-content: center;
+  gap: 4px 12px;
+  padding: 2px 12px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+}
+#metrics > span {
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+  white-space: nowrap;
+}
+#metrics b { font-size: 13px; }
+#metrics .pip { width: 7px; height: 7px; }
+@container (max-width: 760px) {
+  #streamTools h2 { margin-right: 2px; gap: 4px; }
+  #metrics { padding-inline: 8px; column-gap: 9px; }
+}
+@container (max-width: 550px) {
+  #streamTools h2 > svg { display: none; }
+  #streamTools button.lite { padding-inline: 5px; }
+  #streamTools .segment button { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion=off], [data-motion=reduce]) #metricsDrawer {
+    transition: grid-template-rows var(--duration) var(--ease);
+  }
+  html:not([data-motion=off], [data-motion=reduce]) #toggleMetrics svg {
+    transition: rotate var(--duration) var(--ease);
+  }
+}
