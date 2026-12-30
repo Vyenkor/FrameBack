@@ -178,8 +178,15 @@ function beginResize(e:PointerEvent,i:number) {
 }
 function resetWidth(i:number) {
   if(raw.value) resetColumnWidth(i===0?0:1)
-  else if(i===4 && roundWidths[4]===null) roundWidths[3]=null
-  else roundWidths[i]=null
+  else if(i===4) {
+    const elapsed = roundWidths[4] ?? 100
+    if(actualWidths.value[4] !== 100 && roundWidths[3] !== null) {
+      roundWidths[3] = elapsed === 100 ? null : elapsed + 100
+    } else {
+      roundWidths[4] = null
+      if(roundWidths[3] !== null && roundWidths[3] === elapsed + 100) roundWidths[3] = null
+    }
+  } else roundWidths[i]=null
   refreshWidths()
 }
 watch(raw,()=>nextTick(refreshWidths))
