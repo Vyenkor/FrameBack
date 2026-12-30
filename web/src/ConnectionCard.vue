@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, onBeforeUnmount, watch } from 'vue'
-import { type Controller, type Session, type Connection, endpoint, validate, linkStatus } from './model'
+import { type Controller, type Session, linkIndicator, endpoint, validate, linkStatus } from './model'
 import { focusId, useSpinner } from './ui'
 import ConnectionFields from './ConnectionFields.vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ s: Session, controller: Controller, ports: string[] }>()
-const emit = defineEmits<{ refresh: [], connecting: [] }>()
+const emit = defineEmits<{ refresh: [], connecting: [], tabKey: [event: KeyboardEvent] }>()
 const action = computed(() => {
   const tcp = props.s.protocol === 'TCP'
   if (props.s.opening) return tcp ? '连接中' : '正在打开'
@@ -14,7 +14,13 @@ const action = computed(() => {
 })
 const spinning = useSpinner(() => props.s.opening)
 const locked = computed(() => props.s.opening || props.s.disconnecting)
-const draft = ref<Connection>()
+const card = ref<HTMLFormElement>()
+const expanded = ref(false)
+const draft = ref({ ...props.s.params })
+const changed = ref(false)
+const error = computed(() => props.s.issue?.message || (!changed.value && props.s.linkError))
+const applyLabel = computed(() => !props.s.generation ? action.value
+  : props.s.protocol === 'TCP' ? '重新连接' : '重新打开串口')
 const now = ref(Date.now())
 const elapsed = computed(() => {
   const t = Math.max(0, Math.floor((now.value - props.s.connectedAt) / 1000))
@@ -24,22 +30,31 @@ const elapsed = computed(() => {
 let timer: ReturnType<typeof setInterval>
 watch(() => props.s.generation, value => {
   clearInterval(timer)
-  draft.value = undefined
+  card.value?.hidePopover()
   now.value = Date.now()
   if (value) timer = setInterval(() => now.value = Date.now(), 1000)
 }, { immediate: true })
 onBeforeUnmount(() => clearInterval(timer))
-function edit() {
-  clear()
-  draft.value = draft.value ? undefined : { ...props.s.params }
+const hint = computed(() => ['Modbus ' + props.s.protocol, endpoint(props.s), linkStatus(props.s),
+  props.s.generation ? elapsed.value : '', '编辑连接'].filter(Boolean).join('　'))
+
+function toggle(event: ToggleEvent) {
+  expanded.value = event.newState === 'open'
+  if (expanded.value) {
+    draft.value = { ...props.s.params }
+    changed.value = false
+  } else props.s.issue = null
 }
-async function reconnect() {
+async function apply() {
   const s = props.s, next = draft.value
-  if (!next || s.busy || locked.value || !s.generation) return
+  if (!expanded.value || s.busy || locked.value) return
   s.issue = validate(s.protocol, next)
   if (s.issue) { focusId(s.issue.key); return }
-  await props.controller.connect(s)
-  if (s.generation || s.closed || s.linkError) return
+  card.value?.hidePopover()
+  if (s.generation) {
+    await props.controller.connect(s)
+    if (!card.value || s.generation || s.closed || s.linkError) return
+  }
   Object.assign(s.params, next)
   await connect()
 }
@@ -48,32 +63,40 @@ async function connect() {
   if (!s.generation) emit('connecting')
   await props.controller.connect(s)
   await nextTick()
-  if (s.closed || document.querySelector('main')?.dataset.session !== s.id) return
-  if (s.issue) focusId(s.issue.key)
-  else if (document.activeElement === document.body || document.activeElement?.id === 'connect')
+  if (s.closed || !card.value) return
+  if (s.issue || s.linkError) {
+    card.value.showPopover()
+    if (s.issue) focusId(s.issue.key)
+  } else if (document.activeElement === document.body || ['connect', 'editLink'].includes(document.activeElement?.id || ''))
     focusId(s.generation ? (s.assisted ? 'fn' : 'raw') : 'connect')
 }
-function clear() { props.s.issue = null; props.s.linkError = ''; props.s.openFailed = false }
 </script>
 
 <template>
-  <section id="linkCard">
-    <div class="bar">
-      <template v-if="s.generation">
-        <button id="editLink" class="mono" :aria-expanded="!!draft" data-tip="编辑连接" @click="edit">{{ endpoint(s) }}</button>
-        <strong class="linked">已连接</strong><time id="elapsed" class="mono">{{ elapsed }}</time><span class="protocol">Modbus {{ s.protocol }}</span>
-      </template>
-      <h2 v-else><Icon name="plug" />连接</h2>
-      <button id="connect" :aria-label="action" :class="s.generation ? 'lite' : 'primary'"
-        :disabled="s.busy || locked" :aria-busy="s.opening" @click="connect">
-        <Icon :name="s.opening ? (spinning ? 'spin' : 'clock') : s.generation ? 'off' : 'plug'" />{{ action }}
-      </button>
-    </div>
-    <ConnectionFields v-if="!s.generation || draft" :protocol="s.protocol" :model="draft || s.params" :ports="ports" :locked="locked"
-      :invalid="s.issue?.key" @refresh="emit('refresh')" @change="clear">
-      <button v-if="draft" id="applyLink" class="primary" :disabled="s.busy || locked" @click="reconnect">重新连接</button>
-    </ConnectionFields>
-    <span class="connectionStatus" role="status">{{ linkStatus(s) }}</span>
-    <div class="bad" id="linkError" role="alert" :hidden="!s.issue && !s.linkError">{{ s.issue?.message || s.linkError }}</div>
-  </section>
+  <button id="editLink" role="tab" aria-selected="true" :data-link="linkIndicator(s)" :title="hint"
+    popovertarget="linkCard" aria-haspopup="dialog" :aria-expanded="expanded" aria-controls="linkCard"
+    @keydown="emit('tabKey', $event)">
+    <Icon :name="s.protocol === 'TCP' ? 'tcp' : 'rtu'" /><span>{{ endpoint(s) }}</span><Icon name="down" />
+  </button>
+  <button id="connect" :aria-label="action" :class="s.generation ? 'lite' : 'primary'"
+    :disabled="s.busy || locked" :aria-busy="s.opening" @click="connect">
+    <Icon :name="s.opening ? (spinning ? 'spin' : 'clock') : s.generation ? 'off' : 'plug'" />{{ action }}
+  </button>
+  <span class="connectionStatus" role="status">{{ linkStatus(s) }}</span>
+  <Teleport to="body">
+    <form id="linkCard" ref="card" popover="auto" role="dialog" aria-label="编辑连接"
+      @beforetoggle="toggle" @submit.prevent="apply" @keydown.ctrl.enter.prevent>
+      <div class="bar">
+        <strong>Modbus {{ s.protocol }}</strong><span :class="{ linked: s.generation }">{{ linkStatus(s) }}</span>
+        <time v-if="s.generation" id="elapsed" class="mono">{{ elapsed }}</time>
+      </div>
+      <ConnectionFields :protocol="s.protocol" :model="draft" :ports="ports" :locked="locked"
+        :invalid="s.issue?.key" @refresh="emit('refresh')" @change="s.issue = null; changed = true" />
+      <div class="bad" id="linkError" role="alert" :hidden="!error">{{ error }}</div>
+      <div class="linkActions">
+        <button type="button" class="lite" @click="card?.hidePopover()">取消</button>
+        <button id="applyLink" class="primary" :disabled="s.busy || locked">{{ applyLabel }}</button>
+      </div>
+    </form>
+  </Teleport>
 </template>

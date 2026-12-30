@@ -7,6 +7,7 @@ import './desktop.css'
 import './message-tools.css'
 import './session-actions.css'
 import './library.css'
+import './connection.css'
 import mark from '../../assets/FrameBack.svg'
 
 const icon = document.createElement('link')

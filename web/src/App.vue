@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
-import { Controller, compactName, describe } from './model'
+import { Controller, compactName, describe, linkIndicator } from './model'
 import { glyph, home, isDevice, modes, tabName, tabStatus, Workspace, type Tab, type WorkSession } from './workspace'
 import { stopSeries, seriesText, running } from './series'
 import { receiveTerminal } from './terminal'
@@ -263,8 +263,11 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       <Icon :name="compact ? 'unfold' : 'fold'" />
     </button>
     <div id="sessionTabs" ref="topTabs" role="tablist" aria-label="会话标签" @wheel="scrollTabs">
-      <div class="tabGroup" v-for="tab in workspace.tabs" :key="tab.id" role="presentation">
-        <button role="tab" :aria-selected="tab.id === current.id" :tabindex="tab.id === current.id ? 0 : -1"
+      <div class="tabGroup" v-for="tab in workspace.tabs" :key="tab.id" role="presentation" @auxclick.middle.prevent="closeTab(tab)">
+        <ConnectionCard v-if="device && controller && tab.id === device.id" :s="device" :ports="ports" :controller="controller"
+          @refresh="refreshCurrent" @connecting="workspace.history.record(device)" @tab-key="headerKey($event, tab)" />
+        <button v-else role="tab" :aria-selected="tab.id === current.id" :tabindex="tab.id === current.id ? 0 : -1"
+          :data-link="isDevice(tab) ? linkIndicator(tab) : undefined"
           :title="tab.protocol === 'home' ? tabName(tab) : tab.protocol + '　' + tabName(tab)"
           @click="open(tab)" @keydown="headerKey($event, tab)">
           <Icon :name="glyph[tab.protocol]" /><span>{{ tabName(tab) }}</span>
@@ -326,7 +329,6 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
   <main ref="panel" :key="current.id" :data-session="current.id">
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">
-      <ConnectionCard :s="device" :ports="ports" :controller="controller" @refresh="refreshCurrent" @connecting="workspace.history.record(device)" />
       <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)" @save="library?.saveHistory($event)"
         @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
       <RequestPanel ref="request" :s="device" :controller="controller" />

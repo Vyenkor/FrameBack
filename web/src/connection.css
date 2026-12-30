@@ -1,0 +1,48 @@
+main:has(> #logPanel:not([hidden])){background:white;padding:0;gap:0}
+main>#logPanel{border-top:0}
+
+#sessionTabs .tabGroup:has(#connect){max-width:100%;padding-right:3px}
+#sessionTabs .tabClose{flex:none}
+#sessionTabs [data-link]{position:relative}
+#sessionTabs [data-link]::after{
+  content:"";position:absolute;left:21px;bottom:5px;width:7px;height:7px;
+  border:1px solid #8c929b;background:white;border-radius:50%;box-shadow:0 0 0 1px white
+}
+#sessionTabs [data-link=online]::after{background:var(--green);border-color:var(--green)}
+#sessionTabs [data-link=pending]::after{background:#cd8d11;border-color:#cd8d11}
+#sessionTabs [data-link=error]::after{background:var(--red);border-color:var(--red)}
+#sessionTabs #editLink{
+  anchor-name:--device-tab;padding:0 7px 0 11px;gap:7px;max-width:none;
+  font-size:13px;background:transparent
+}
+#sessionTabs #editLink svg:last-child{width:12px;height:12px;color:var(--muted);margin-left:-3px}
+#sessionTabs #editLink[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+#sessionTabs #connect{
+  flex:none;height:26px;min-width:0;margin:0 5px 0 0;padding:0 9px;gap:4px;
+  border-radius:5px;font-size:12px
+}
+#sessionTabs #connect.primary:enabled{background:#292b30;color:white}
+#sessionTabs #connect.primary:enabled:hover{background:#42454b}
+#sessionTabs #connect.lite,#sessionTabs #connect:disabled{background:#edeef0;color:var(--muted)}
+#sessionTabs #connect.lite:enabled:hover{background:#dedfe2;color:#292b30}
+#sessionTabs #connect svg{color:inherit;width:14px;height:14px}
+#sessionTabs #connect.primary:focus-visible{outline-color:white}
+
+#linkCard[popover]{
+  position:fixed;position-anchor:--device-tab;inset:43px auto auto 8px;
+  top:calc(anchor(bottom) + 5px);left:clamp(8px,anchor(left),100vw - 330px);
+  width:min(322px,100vw - 16px);max-height:calc(100dvh - 52px);margin:0;padding:15px;
+  background:white;color:inherit;border:1px solid #dedee4;border-radius:10px;box-shadow:0 6px 22px #1112
+}
+#linkCard .bar strong{color:#272b31;font-size:14px}
+#linkCard .bar time{margin-left:auto}
+#linkCard .fields{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:10px;margin:12px 0 0;padding:0}
+#linkCard .fields:has(select){grid-template-columns:repeat(6,minmax(0,1fr))}
+#linkCard .fields:has(select) label{grid-column:span 2}
+#linkCard .fields:has(select) label:nth-child(-n+2){grid-column:span 3}
+#linkCard select{padding-left:8px;font-size:13px}
+#linkCard .linkActions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+@media(prefers-reduced-motion:no-preference){
+  html:not([data-motion=reduce],[data-motion=off]) #linkCard:popover-open{animation:linkIn 120ms var(--ease)}
+}
+@keyframes linkIn{from{opacity:0;transform:translateY(-5px)}}

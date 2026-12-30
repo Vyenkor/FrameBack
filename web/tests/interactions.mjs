@@ -105,14 +105,15 @@ async function run() {
   assert.equal((await box('#toggleRail')).x,(await box('header')).x)
   const outer = await box('main')
   for (const key of ['x','width']) assert.equal((await box('header'))[key],outer[key])
-  const link = await box('#linkCard'), log = await box('.log'), request = await box('#request')
-  assert.equal(link.x,outer.x+1)
-  assert.equal(link.width,outer.width-2)
-  assert.equal(link.y+link.height,log.y)
+  assert.ok(await p.isHidden('#linkCard'))
+  const log = await box('.log'), request = await box('#request')
+  assert.equal(log.x,outer.x+1)
+  assert.equal(log.width,outer.width-2)
+  assert.equal(log.y,outer.y+1)
   assert.equal(log.y+log.height,request.y)
-  for (const q of ['#linkCard','.log','#request']) {
+  for (const q of ['.log','#request']) {
     assert.equal(await css(q,'borderRadius'),'0px')
-    assert.equal(await css(q,'borderTopWidth'), q === '#linkCard' ? '0px' : '1px')
+    assert.equal(await css(q,'borderTopWidth'), q === '.log' ? '0px' : '1px')
   }
   assert.equal((await box('#rail')).y,8)
   assert.equal((await box('main')).y,44)

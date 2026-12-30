@@ -13,7 +13,16 @@ try {
   const opened=once(a.server,'connection')
   await p.click('#connect')
   const [first]=await opened
-  await p.click('#editLink')
+  await p.waitForSelector('#editLink[data-link=online]')
+  await p.fill('#raw','00 01')
+  await p.waitForSelector('#send:not([aria-disabled])')
+  await p.press('#connect','Control+Enter')
+  await p.press('#editLink','Enter')
+  await p.press('#port','Control+Enter')
+  assert.ok(await p.isVisible('#linkCard'))
+  assert.match(await p.getAttribute('#editLink','title'), /Modbus TCP.*已连接.*\d+:\d+/)
+  assert.equal(await p.locator('#records .row').count(),0)
+  assert.equal(await p.innerText('#connect'),'断开')
   await p.fill('#port','0')
   await p.click('#applyLink')
   await p.waitForSelector('#linkError:visible')
@@ -22,7 +31,8 @@ try {
   const second=once(b.server,'connection')
   await p.click('#applyLink')
   const [socket]=await second
-  await p.waitForSelector('#editLink')
+  await p.waitForSelector('#connect[aria-label="断开"]')
+  assert.ok(await p.isHidden('#linkCard'))
   assert.equal(await p.innerText('#editLink'),'127.0.0.1:'+b.port)
   await p.click('[data-mode="0"]')
   const read=async n=>{
