@@ -80,6 +80,7 @@ try {
   await sideTitle.hover({ position:{ x:12, y:16 } })
   await settle(p)
   assert.equal(await addOpacity(),'1')
+  assert.equal(await toggleSessions.evaluate(el => getComputedStyle(el).backgroundColor),'rgb(228, 228, 231)')
   assert.deepEqual(await sideHeading.boundingBox(),headingBounds)
   await p.mouse.move(4, 4)
   await settle(p)

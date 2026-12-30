@@ -28,10 +28,10 @@
   border: 0;
   font: inherit;
   line-height: 20px;
-  transition: none;
+  transition: background 120ms var(--ease), transform 80ms var(--ease);
 }
 
-#rail .sideGroupToggle:active:enabled { transform: none; }
+#rail .sideGroupToggle:hover:enabled { background: #e4e4e7; }
 #rail .sideGroupToggle:focus-visible { outline-offset: -3px; }
 .sideGroupToggle > svg { width: 14px; height: 14px; }
 .sideGroupToggle[aria-expanded=true] > svg { rotate: 90deg; }
@@ -60,10 +60,10 @@
 
 @media (min-width: 641px) and (prefers-reduced-motion: no-preference) {
   html:not([data-motion=off], [data-motion=reduce]) #rail .sideGroupToggle {
-    transition: opacity 90ms ease-out 90ms;
+    transition: opacity 90ms var(--ease) 90ms, background 120ms var(--ease), transform 80ms var(--ease);
   }
   html:not([data-motion=off], [data-motion=reduce]) .compact #rail .sideGroupToggle {
-    transition: opacity 55ms ease-out;
+    transition: opacity 55ms var(--ease), background 120ms var(--ease), transform 80ms var(--ease);
   }
   html:not([data-motion=off], [data-motion=reduce]) .session-group-motion {
     --session-group-duration: 160ms;
