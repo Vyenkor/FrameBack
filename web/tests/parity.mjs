@@ -12,7 +12,7 @@ const rows = []
 const selectors = ['#toggleLibrary','#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.sideGroupToggle', '.sideGroupToggle > span', '.sideGroupClip', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
   '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
   '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#metrics .volume', '#metrics b',
-  '.foldBtn', '#resultFilter', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
+  '.foldBtn', '#head select[aria-label="结果"]', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
   '.editorBody', '.rawField', '#request textarea', '#tool textarea', '.previewLine', '#summary', '#send', '#motion', 'dialog[open]', '#setup[open] button',
   '#setup[open] input', '#setup[open] select', '#grid', '#head .th', '#head [data-filter]', '[data-col]', '#compare',
   '#clearFilter', '#choose', '#viewDiff', '#records .direction', '#filterBox', '#query',
@@ -278,7 +278,7 @@ async function scenario(width, height, scale) {
     assert.equal(await p.locator('#resetCols').count(),0)
     await both(view=>view.locator('[data-col="3"]').dblclick())
     await both(view=>view.selectOption('#funcFilter','3'))
-    await both(view=>view.selectOption('#resultFilter','正常'))
+    await both(view=>view.selectOption('#head select[aria-label="结果"]','正常'))
     await fill('#findPacket','000C')
     await check('round-filter')
     await click('#clearFilter')

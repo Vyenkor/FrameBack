@@ -29,6 +29,7 @@ describe('message filtering', () => {
     const s = newSession('a', 'TCP', parameters())
     s.follow = false
     s.generation = 1
+    getMessageTableState(s).raw = true
     getMessageTableState(s).filters = ['12:30', 'TX', '03 00']
     const controller = new Controller(async () => { throw Error('No transport call expected') })
     controller.receive(s,1,rows[1])

@@ -148,7 +148,8 @@ export async function compactReference(page) {
       aside{margin-top:-36px}
       aside,.compact aside{padding-top:44px}
     }
-    #resetCols{display:none!important}
+    #resetCols,#streamTools #resultFilter,#streamTools #direction{display:none!important}
+    #head .functionFilter select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
     #sim{width:80px}
     #toggleLibrary{margin-left:auto;flex:none}
     #toggleLibrary svg{scale:-1 1}
@@ -157,6 +158,31 @@ export async function compactReference(page) {
   `})
   await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
   await page.evaluate(() => {
+    // The historical preview rebuilds the header every time it filters.
+    const head = document.querySelector('#head')
+    const original = document.querySelector('#resultFilter')
+    const result = document.createElement('label')
+    result.className = 'functionFilter'
+    result.innerHTML = '<b></b>' + icon('filter')
+    const select = original.cloneNode(true)
+    select.removeAttribute('id')
+    select.add(new Option('接收','接收'))
+    result.append(select)
+    select.onchange = () => {
+      original.value = select.value
+      original.dispatchEvent(new Event('change'))
+    }
+    original.add(new Option('接收','接收'))
+    const placeResult = () => {
+      const cell = head.querySelector('.th:nth-child(5)')
+      if (!cell) return
+      select.value = original.value
+      result.querySelector('b').textContent = original.value || '结果'
+      cell.firstChild.replaceWith(result)
+    }
+    new MutationObserver(placeResult).observe(head,{childList:true})
+    placeResult()
+
     const library = document.createElement('button')
     library.id = 'toggleLibrary'
     library.className = 'icon'

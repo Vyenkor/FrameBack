@@ -4,11 +4,11 @@ import type { Session } from './model'
 import { code, fnName, locationText, formats, registers, size, direction, type Round } from './transactions'
 import Icon from './Icon.vue'
 import WireBytes from './WireBytes.vue'
-const props = defineProps<{s:Session,t:Round,filter:string}>()
+const props = defineProps<{s:Session,t:Round}>()
 defineEmits<{reuse:[hex:string]}>()
 const bad = computed(()=>['异常','超时','失败'].includes(props.t.state))
 const values = computed(()=>props.t.open?registers(props.t,props.s.protocol==='TCP'):[])
-const lines = computed(()=>props.t.indices.map(i=>({i,row:props.s.rows[i]})).filter(x=>!props.filter||direction(x.row)===props.filter))
+const lines = computed(()=>props.t.indices.map(i=>({i,row:props.s.rows[i]})))
 function navigate(e:KeyboardEvent) {
   const b=e.currentTarget as HTMLElement
   const target=e.key==='ArrowUp'?b.parentElement?.previousElementSibling:b.parentElement?.nextElementSibling
@@ -33,7 +33,7 @@ function navigate(e:KeyboardEvent) {
         </template>
         <span v-else class="bad">{{ row.note||direction(row) }}</span>
       </template>
-      <div v-if="values.length && filter!=='TX'" class="registers" :data-id="t.id"><strong>寄存器值</strong>共 {{ t.qty }} 个<select v-model="t.format" aria-label="寄存器格式"><option v-for="(label,key) in formats" :key="key" :value="key">{{ label }}</option></select>
+      <div v-if="values.length" class="registers" :data-id="t.id"><strong>寄存器值</strong>共 {{ t.qty }} 个<select v-model="t.format" aria-label="寄存器格式"><option v-for="(label,key) in formats" :key="key" :value="key">{{ label }}</option></select>
         <div class="regList"><div v-for="v in values" :key="v.addr" class="regCard"><small>地址 {{ v.addr }}</small><b>{{ v.value }}</b></div></div>
       </div>
     </div>
