@@ -183,7 +183,16 @@ export class Controller {
         const check = await this.call<Preview>('preview', s.id, { version, kind:'raw', text:packet })
         if (check.error || !check.length || check.hex !== packet) throw Error(check.error || '请核对报文')
         if (!active() || generation !== s.generation || s.closed || s.disconnecting || !s.busy ||
-            version !== s.version || running(s)) throw Error('会话已变更，已取消发送')
+            version !== s.version || running(s)) {
+          if (!s.closed && version === s.version) {
+            s.busy = false
+            s.librarySending = false
+            s.result = ''
+            s.resultNote = ''
+            await this.validateDraft(s)
+          }
+          return
+        }
       }
       await this.call('send', s.id, { generation, version, text: packet ?? s.preview!.hex })
     } catch (error) {

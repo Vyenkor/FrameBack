@@ -11,21 +11,39 @@ const props = defineProps<{ s: Session, timerText: string, running: boolean }>()
 const emit = defineEmits<{ reuse: [hex: string], save: [hex: string], notice: [text: string, undo?: () => void] }>()
 const saveMenu = ref<HTMLElement>()
 const saveHex = ref('')
+let saveOrigin: HTMLElement | null = null
+let saveChosen = false
 function showSaveMenu(e: MouseEvent) {
   const target = (e.target as Element).closest<HTMLElement>('[data-row],[data-round]')
   if (!target || state.comparing || !saveMenu.value) return
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && target.contains(selection.anchorNode)) return
   const index = target.dataset.row !== undefined ? Number(target.dataset.row) :
     s.rounds.find(t => t.id === Number(target.dataset.round))?.indices.find(i => s.rows[i].type === 'tx')
   const row = index === undefined ? undefined : s.rows[index]
   if (row?.type !== 'tx' || !row.hex) return
   e.preventDefault()
   saveHex.value = row.hex
+  saveOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : target
+  saveChosen = false
   const menu = saveMenu.value
   const rect = target.getBoundingClientRect()
   menu.style.left = Math.max(4, Math.min(e.clientX || rect.left, innerWidth - 158)) + 'px'
   menu.style.top = Math.max(4, Math.min(e.clientY || rect.bottom, innerHeight - 54)) + 'px'
   menu.showPopover()
   menu.querySelector('button')?.focus()
+}
+function onSaveToggle(e: Event) {
+  const toggle = e as ToggleEvent
+  if (toggle.newState === 'closed' && !saveChosen) {
+    saveOrigin?.focus({ preventScroll: true })
+    saveOrigin = null
+  }
+}
+function chooseSave() {
+  saveChosen = true
+  saveMenu.value?.hidePopover()
+  emit('save', saveHex.value)
 }
 const s = props.s
 const state = reactive(getMessageTableState(s))
@@ -386,8 +404,8 @@ onBeforeUnmount(() => {
             @keydown.left.prevent="adjust(i,actualWidths[i]-10)" @keydown.right.prevent="adjust(i,actualWidths[i]+10)" />
         </component>
       </div>
-      <div ref="saveMenu" id="savePacket" popover>
-        <button @click="saveMenu?.hidePopover(); emit('save',saveHex)">存入报文库</button>
+      <div ref="saveMenu" id="savePacket" role="menu" popover @toggle="onSaveToggle">
+        <button role="menuitem" @click="chooseSave"><Icon name="plus"/>存入报文库</button>
       </div>
       <div id="records" ref="records" tabindex="0" aria-label="报文记录" @contextmenu="showSaveMenu">
         <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
