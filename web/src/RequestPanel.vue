@@ -7,12 +7,13 @@ import PanelGrip from './PanelGrip.vue'
 import Icon from './Icon.vue'
 import TimerDialog from './TimerDialog.vue'
 import ConversionDialog from './ConversionDialog.vue'
+import MessageLibraryDialog from './MessageLibraryDialog.vue'
 import { locked, running, stopSeries } from './series'
 
 const props = defineProps<{ s: Session, controller: Controller }>()
 const s = props.s // parent keys each panel by session id
 const text = ref<HTMLTextAreaElement>()
-const tool = ref<'convert' | 'timer'>()
+const tool = ref<'convert' | 'timer' | 'library'>()
 const notice = ref('')
 const undo = ref<() => void>()
 const reuseFlash = ref(false)
@@ -61,7 +62,7 @@ async function reuse(hex: string) {
   void text.value.offsetWidth
   reuseFlash.value = true
 }
-function tools(name: 'timer' | 'convert') {
+function tools(name: 'timer' | 'convert' | 'library') {
   hideNotice()
   hideHint()
   if (name === 'timer' && scheduled.value) { stopSeries(s); return }
@@ -83,6 +84,7 @@ const write = computed(() => s.assisted && s.write)
 const count = computed(() => s.preview ? s.preview.length + ' 字节' +
   (!s.assisted && s.autoCRC ? '　CRC ' + s.preview.hex.slice(-5) : '') :
   !s.assisted && !s.raw.trim() ? '0 字节' : '')
+const currentHex = computed(() => (s.assisted ? s.frame : s.raw).trim().replace(/\s+/g, ' ').toUpperCase())
 type Key = Exclude<keyof FrameFields, 'tid'>
 type Field = [Key, string, number, [string, string][]?]
 const fields = computed<Field[]>(() => {
@@ -226,6 +228,9 @@ function send() {
           :aria-pressed="mode === i" :class="{chosen: mode === i}" :disabled="pending" @click="editor(i)">{{ name }}</button>
       </div>
       <div class="tools">
+        <button id="messageLibrary" class="lite" aria-label="常用报文" data-tip="常用报文" :disabled="scheduled" @click="tools('library')">
+          <Icon name="request" /><span class="toolLabel">报文</span>
+        </button>
         <button id="convert" class="lite" aria-label="转换" data-tip="转换" :disabled="scheduled" @click="tools('convert')">
           <Icon name="swap" /><span class="toolLabel">转换</span>
         </button>
@@ -277,5 +282,6 @@ function send() {
     <ConversionDialog v-if="tool === 'convert'" :text="s.assisted ? s.frame : s.raw" :locked="pending"
       @apply="reuse" @close="tool = undefined" />
     <TimerDialog v-if="tool === 'timer'" :s="s" :controller="controller" @close="tool = undefined" />
+    <MessageLibraryDialog v-if="tool === 'library'" :current-hex="currentHex" @use="reuse" @close="tool = undefined" />
   </Teleport>
 </template>

@@ -19,7 +19,7 @@ export function isProtocol(mode: string): mode is Protocol {
   return mode === 'TCP' || mode === 'RTU'
 }
 export const tabName = (tab: Tab) => tab.protocol === 'home' ? '新标签页' :
-  isDevice(tab) ? endpoint(tab) : tab.title
+  isDevice(tab) ? tab.name || endpoint(tab) : tab.title
 export const tabStatus = (s: WorkSession) => isDevice(s) ? linkStatus(s) :
   s.exited ? '终端已退出' : s.running ? '正在运行' : '就绪'
 

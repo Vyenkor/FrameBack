@@ -45,7 +45,7 @@ const selection = () => ({ start: 0, end: 0, scroll: 0 })
 export type Session = ReturnType<typeof newSession>
 export function newSession(id: string, protocol: Protocol, params: Connection) {
   return {
-    id, protocol, params: { ...params }, generation: 0, opening: false, disconnecting: false,
+    id, protocol, name: '', params: { ...params }, generation: 0, opening: false, disconnecting: false,
     issue: null as Issue | null, linkError: '', openFailed: false, busy: false, closed: false,
     raw: '', assisted: false, editingHex: false, frame: '', touched: false,
     autoCRC: false, series: null as Series | null,

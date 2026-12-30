@@ -631,3 +631,35 @@ body,body *,body *::before,body *::after,input::placeholder,textarea::placeholde
  #monitorTable th:nth-child(2),#monitorTable td:nth-child(2),
  #monitorTable th:nth-child(9),#monitorTable td:nth-child(9){display:none}
 }
+
+/* 常用配置 */
+#context{display:grid;min-width:168px}
+#context button{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:6px;text-align:left}
+#context svg{width:16px;height:16px;color:#61656b}
+.configActions{display:flex;gap:8px;flex-wrap:wrap}
+.configActions .lite{flex:1;min-width:82px;font-size:12px;gap:5px;padding:0 7px}
+.configActions svg{width:15px;height:15px}
+#appNotice{position:fixed;bottom:24px;left:50%;translate:-50% 0;z-index:12;background:#272735;color:white;padding:9px 15px;border-radius:9px;font-size:13px}
+.nameDialog form{display:grid;gap:18px;margin-top:16px}
+.nameField{display:grid;gap:6px;font-size:13px;color:#424249}
+.nameField input{height:32px}
+.libraryDialog{width:min(640px,94vw)}
+.libraryDialog .saveLine{display:flex;gap:8px;margin-top:16px}
+.libraryDialog .saveLine input{flex:1;height:32px;min-width:0}
+.libraryDialog .fileActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.presetList{margin-top:14px;max-height:300px;overflow:auto;border:1px solid #e6e6ea;border-radius:8px}
+.presetRow{display:flex;min-width:0}
+.presetRow+.presetRow{border-top:1px solid var(--line)}
+.presetMain{flex:1;min-width:0;height:auto;min-height:50px;border:0;border-radius:0;justify-content:flex-start;gap:10px;padding:7px 12px;text-align:left}
+.presetMain:hover{background:#f8f8ff}
+.presetMain span{font-weight:500;white-space:nowrap}
+.presetMain code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#61656b;font-size:12px}
+.presetRow .icon{width:38px;height:auto;border:0;background:transparent;color:#61656b}
+.presetRow .icon:hover{background:#f9e8eb;color:#a23845}
+.savedSessions .recentRow{display:flex;min-width:0}
+.savedSessions .recentRow+.recentRow{border-top:1px solid var(--line)}
+.savedSessions .recentOpen{flex:1;width:auto;min-width:0}
+.savedSessions .recentRow button+button{border-top:0}
+.savedSessions .removePreset{width:38px;flex:none;border-left:1px solid var(--line);color:#61656b}
+.savedSessions .removePreset:hover{background:#f9e8eb;color:#a23845}
+.savedSessions .removePreset svg:first-child{width:16px;height:16px;color:currentColor}

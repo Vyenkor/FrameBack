@@ -180,11 +180,13 @@ public class MainWindow : Form
             core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
             core.DownloadStarting += (_, args) =>
             {
-                // Only the workspace's CSV export can use WebView2's download UI.
+                // Only workspace-generated CSV, Excel and JSON exports can use WebView2's download UI.
                 var file = Path.GetFileName(args.ResultFilePath);
+                var allowed = System.Text.RegularExpressions.Regex.IsMatch(file,
+                    @"^FrameBack(?:-[0-9]+\.csv|配置-[0-9]+\.json|变量表-[0-9]+\.(?:csv|xlsx))$");
                 args.Cancel = !Origin.Trusted(core.Source)
                     || !args.DownloadOperation.Uri.StartsWith("blob:https://frameback.local/", StringComparison.Ordinal)
-                    || !System.Text.RegularExpressions.Regex.IsMatch(file, @"^FrameBack-[0-9]+\.csv$");
+                    || !allowed;
             };
             core.ProcessFailed += (_, args) =>
             {

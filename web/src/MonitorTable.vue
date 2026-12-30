@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { byteOrders, dataTypes } from './dataTypes'
 import { monitorTypes, newVariable, startMonitor, stopMonitor, variableIssue, type MonitorVariable } from './monitor'
 import type { Controller, Session } from './model'
+import type { MonitorRowConfig } from './library'
 import Icon from './Icon.vue'
+import MonitorTemplateDialog from './MonitorTemplateDialog.vue'
 
 const props = defineProps<{ s: Session, controller: Controller }>()
 const s = props.s
 const monitor = s.monitor
+const templateDialog = ref(false)
 
 function add() {
   monitor.rows.push(newVariable())
@@ -25,12 +29,26 @@ function changeFunction(row: MonitorVariable) {
 function issue(row: MonitorVariable) {
   return variableIssue(s, row)
 }
+function currentRows(): MonitorRowConfig[] {
+  return monitor.rows.map(row => ({
+    enabled: row.enabled, name: row.name, target: row.target, fn: row.fn, addr: row.addr,
+    type: row.type, order: row.order, scale: row.scale, unit: row.unit
+  }))
+}
+function applyTemplate(rows: MonitorRowConfig[], interval: string) {
+  if (monitor.running) stopMonitor(s)
+  monitor.interval = interval
+  monitor.rows = rows.map(config => Object.assign(newVariable(), config, {
+    value: '', state: '' as const, changed: false, updated: ''
+  }))
+}
 </script>
 
 <template>
   <div class="monitorPanel">
     <div class="monitorControls">
       <button class="lite" id="addVariable" @click="add"><Icon name="plus" />添加变量</button>
+      <button class="lite" id="monitorTemplates" @click="templateDialog = true"><Icon name="folder" />变量表</button>
       <label class="interval">轮询间隔<input id="pollInterval" v-model="monitor.interval" inputmode="numeric" :disabled="monitor.running" aria-label="轮询间隔">毫秒</label>
       <button id="toggleMonitor" class="primary" :class="{ dangerBtn: monitor.running }" :aria-label="monitor.running ? '停止变量监控' : '开始变量监控'" @click="toggle">
         <Icon :name="monitor.running ? 'stop' : 'timer'" />{{ monitor.running ? '停止' : '开始' }}
@@ -62,5 +80,6 @@ function issue(row: MonitorVariable) {
         </tr>
       </tbody>
     </table>
+    <MonitorTemplateDialog v-if="templateDialog" :rows="currentRows()" :interval="monitor.interval" @apply="applyTemplate" @close="templateDialog = false" />
   </div>
 </template>

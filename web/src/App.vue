@@ -3,11 +3,12 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
-import { Controller, compactName, describe, type Session } from './model'
+import { Controller, compactName, describe, endpoint, newSession, type Session } from './model'
 import { glyph, home, isDevice, modes, tabName, tabStatus, Workspace, type Tab, type WorkSession } from './workspace'
 import { stopSeries, seriesText, running } from './series'
-import { monitorText, stopMonitor } from './monitor'
-import { receiveTerminal } from './terminal'
+import { monitorText, newVariable, stopMonitor } from './monitor'
+import { newTerminal, receiveTerminal } from './terminal'
+import { exportConfig, importConfig, isDevicePreset, library, removePreset, saveSessionPreset, type SessionPreset } from './library'
 import { flash, focusId, hideHint, motion, moves, preference, remember } from './ui'
 import Icon from './Icon.vue'
 import ConnectionCard from './ConnectionCard.vue'
@@ -15,6 +16,7 @@ import MessageLog from './MessageLog.vue'
 import NewSession from './NewSession.vue'
 import RequestPanel from './RequestPanel.vue'
 import TerminalPanel from './TerminalPanel.vue'
+import NameDialog from './NameDialog.vue'
 
 const workspace = reactive(new Workspace())
 const current = computed(() => workspace.active)
@@ -32,6 +34,10 @@ const options = ref(false)
 const ports = ref<string[]>([])
 const menu = ref<{ target: WorkSession, x: number, y: number }>()
 const error = ref('')
+const nameDialog = ref<{ title: string, label: string, value: string, confirm?: string, save: (value: string) => void | Promise<void> }>()
+const configInput = ref<HTMLInputElement>()
+const toast = ref('')
+let toastTimer: ReturnType<typeof setTimeout> | undefined
 const native = window.chrome?.webview
 const controller = native ? new Controller(connectBridge(native, notice => {
   if (notice.type === 'window') { maximized.value = notice.maximized; return }
@@ -124,14 +130,129 @@ function headerKey(e: KeyboardEvent, tab: Tab) {
 }
 function showMenu(e: MouseEvent, target: WorkSession) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  menu.value = { target, x: Math.max(4, Math.min(e.clientX || r.left, innerWidth - 144)),
-    y: Math.max(4, Math.min(e.clientY || r.bottom, innerHeight - 60)) }
-  nextTick(() => focusId('closeSession'))
+  menu.value = { target, x: Math.max(4, Math.min(e.clientX || r.left, innerWidth - 184)),
+    y: Math.max(4, Math.min(e.clientY || r.bottom, innerHeight - 172)) }
+  nextTick(() => focusId('renameSession'))
 }
 function activityText(s: Session) {
   if (running(s)) return seriesText(s)
   if (s.monitor.running) return monitorText(s)
   return seriesText(s) || monitorText(s)
+}
+function toastMessage(message: string) {
+  clearTimeout(toastTimer)
+  toast.value = message
+  toastTimer = setTimeout(() => toast.value = '', 2800)
+}
+function newId() {
+  return crypto.randomUUID?.() ?? 's' + Date.now().toString(36) + Math.random().toString(36).slice(2)
+}
+function askName(title: string, label: string, value: string, save: (value: string) => void | Promise<void>, confirm = '保存') {
+  menu.value = undefined
+  nameDialog.value = { title, label, value, save, confirm }
+}
+async function saveName(value: string) {
+  const action = nameDialog.value?.save
+  nameDialog.value = undefined
+  if (action) await action(value)
+}
+function sessionLabel(target: WorkSession) {
+  return isDevice(target) ? target.name || endpoint(target) : target.title
+}
+function renameSession(target: WorkSession) {
+  askName('重命名会话', '会话名称', sessionLabel(target), name => {
+    if (isDevice(target)) target.name = name
+    else target.title = name
+    toastMessage('已重命名会话')
+  })
+}
+function saveCommonSession(target: WorkSession) {
+  askName('保存常用会话', '会话名称', sessionLabel(target), name => {
+    if (isDevice(target)) saveSessionPreset({ name, mode: target.protocol, params: { ...target.params } })
+    else saveSessionPreset({ name, mode: target.protocol, cwd: target.cwd })
+    toastMessage('已保存常用会话')
+  })
+}
+async function duplicateSession(target: WorkSession) {
+  menu.value = undefined
+  if (!controller || target.closed) return
+  try {
+    const id = newId()
+    if (isDevice(target)) {
+      await controller.call('create', id, { protocol: target.protocol })
+      const copy = newSession(id, target.protocol, { ...target.params })
+      copy.name = sessionLabel(target) + ' 副本'
+      copy.raw = target.raw
+      copy.assisted = target.assisted
+      copy.frame = target.frame
+      copy.touched = target.touched
+      copy.autoCRC = target.autoCRC
+      copy.write = target.write
+      copy.reading = { ...target.reading }
+      copy.writing = { ...target.writing }
+      copy.monitor.interval = target.monitor.interval
+      copy.monitor.rows = target.monitor.rows.map(row => Object.assign(newVariable(), {
+        enabled: row.enabled, name: row.name, target: row.target, fn: row.fn, addr: row.addr,
+        type: row.type, order: row.order, scale: row.scale, unit: row.unit
+      }))
+      open(copy, 'created')
+      void controller.validateDraft(copy)
+    } else {
+      const path = await controller.call<string>('create', id, { protocol: target.protocol, text: target.cwd })
+      const copy = newTerminal(id, target.protocol, path, 1)
+      copy.title = target.title + ' 副本'
+      open(copy, 'created')
+    }
+    toastMessage('已复制会话')
+  } catch (e) { toastMessage(describe(e)) }
+}
+function presetDetail(preset: SessionPreset) {
+  if (!isDevicePreset(preset)) return preset.cwd
+  return preset.mode === 'TCP' ? preset.params.ip + ':' + preset.params.port : preset.params.serial
+}
+function sameConnection(s: WorkSession, preset: SessionPreset) {
+  if (!isDevicePreset(preset)) return !isDevice(s) && s.protocol === preset.mode && s.cwd === preset.cwd
+  return isDevice(s) && s.protocol === preset.mode &&
+    (Object.keys(s.params) as (keyof typeof s.params)[]).every(key => s.params[key] === preset.params[key])
+}
+async function openPreset(preset: SessionPreset) {
+  if (!controller) return
+  const match = workspace.sessions.find(s => !s.closed && !('exited' in s && s.exited) && sameConnection(s, preset))
+  if (match) { open(match); return }
+  try {
+    const id = newId()
+    if (isDevicePreset(preset)) {
+      await controller.call('create', id, { protocol: preset.mode })
+      const session = newSession(id, preset.mode, { ...preset.params })
+      session.name = preset.name
+      open(session, 'created')
+    } else {
+      const path = await controller.call<string>('create', id, { protocol: preset.mode, text: preset.cwd })
+      const session = newTerminal(id, preset.mode, path, 1)
+      session.title = preset.name
+      open(session, 'created')
+    }
+  } catch (e) { toastMessage(describe(e)) }
+}
+function exportConfiguration() {
+  const blob = new Blob([exportConfig()], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'FrameBack配置-' + Date.now() + '.json'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  toastMessage('已导出配置')
+}
+async function importConfiguration(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const counts = importConfig(await file.text())
+    toastMessage(`已导入配置：会话 ${counts.sessions}，报文 ${counts.messages}，变量表 ${counts.monitors}`)
+  } catch (e) { toastMessage(e instanceof Error ? e.message : String(e)) }
 }
 
 async function closeSession(target: WorkSession) {
@@ -247,9 +368,17 @@ onMounted(() => {
       <label>界面动效<select id="motion" v-model="motion">
         <option value="auto">跟随系统</option><option value="reduce">减少动效</option><option value="off">关闭动效</option>
       </select></label>
+      <div class="configActions">
+        <button type="button" class="lite" id="exportConfig" @click="exportConfiguration"><Icon name="download" />导出配置</button>
+        <button type="button" class="lite" id="importConfig" @click="configInput?.click()"><Icon name="upload" />导入配置</button>
+        <input ref="configInput" type="file" accept=".json,application/json" hidden @change="importConfiguration">
+      </div>
     </div>
   </aside>
   <div v-if="menu" id="context" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }">
+    <button id="renameSession" role="menuitem" @click="renameSession(menu.target)"><Icon name="write" />重命名</button>
+    <button id="duplicateSession" role="menuitem" @click="duplicateSession(menu.target)"><Icon name="copy" />复制会话</button>
+    <button id="saveCommonSession" role="menuitem" @click="saveCommonSession(menu.target)"><Icon name="save" />保存常用会话</button>
     <button id="closeSession" role="menuitem" @click="closeSession(menu.target)"><Icon name="close" />关闭会话</button>
   </div>
   <NewSession v-if="controller" ref="setup" :controller="controller" :sessions="workspace.sessions"
@@ -270,6 +399,17 @@ onMounted(() => {
           <Icon :name="glyph[mode]" />{{ mode }}
         </button>
       </div>
+      <template v-if="library.sessions.length">
+        <h2>常用会话</h2>
+        <div class="recent savedSessions">
+          <div v-for="preset in library.sessions" :key="preset.id" class="recentRow">
+            <button type="button" class="recentOpen" :title="preset.name + '　' + presetDetail(preset)" @click="openPreset(preset)">
+              <Icon :name="glyph[preset.mode]" /><span>{{ preset.name }}</span><small>{{ presetDetail(preset) }}</small><Icon name="next" />
+            </button>
+            <button type="button" class="icon removePreset" :aria-label="'删除 ' + preset.name" :data-tip="'删除 ' + preset.name" @click="removePreset('sessions', preset.id)"><Icon name="trash" /></button>
+          </div>
+        </div>
+      </template>
       <template v-if="workspace.history.rows.length">
         <h2>历史会话</h2>
         <div class="recent">
@@ -281,4 +421,7 @@ onMounted(() => {
       </template>
     </div>
   </main>
+  <NameDialog v-if="nameDialog" :title="nameDialog.title" :label="nameDialog.label" :value="nameDialog.value"
+    :confirm="nameDialog.confirm" @save="saveName" @close="nameDialog = undefined" />
+  <div id="appNotice" role="status" :hidden="!toast">{{ toast }}</div>
 </template>
