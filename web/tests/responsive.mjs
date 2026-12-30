@@ -35,6 +35,15 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
     await measure('start')
     await create(p)
     await measure('raw')
+    if (w === 641) {
+      const offset = await p.locator('#grid').evaluate(el => {
+        el.scrollLeft = el.scrollWidth
+        const end = el.scrollLeft
+        el.scrollLeft = 0
+        return end
+      })
+      assert.ok(offset > 0,'Narrow windows can still reach the last column')
+    }
     const bounds = selector => p.locator(selector).boundingBox()
     const tools = await bounds('#streamTools')
     assert.equal(tools.height,52)

@@ -166,7 +166,18 @@ async function scenario(width, height, scale) {
       change(a)
     }, peer.port)
     const check = label => compare(p, ref, label, width, height, scale)
+    const checkHorizontalFit = async () => {
+      // scrollWidth and clientWidth can be equal with one physical pixel of overflow.
+      const offset = await p.locator('#grid').evaluate(el => {
+        el.scrollLeft = 100
+        const x = el.scrollLeft
+        el.scrollLeft = 0
+        return x
+      })
+      assert.equal(offset,0,'Default columns should fit at '+width+' and scale '+scale)
+    }
     await check('raw')
+    await checkHorizontalFit()
     for (const view of [p,ref]) await view.click('#toggleSessions')
     await check('session-group-collapsed')
     for (const view of [p,ref]) await view.click('#toggleSessions')
@@ -266,6 +277,7 @@ async function scenario(width, height, scale) {
     await sync()
     await ref.evaluate(()=>{s.busy=false;draw()})
     await check('connected')
+    await checkHorizontalFit()
     await click('#toggleMetrics')
     await check('metrics-drawer')
     await click('#toggleMetrics')
@@ -288,6 +300,7 @@ async function scenario(width, height, scale) {
     await click('#clearFilter')
     await click('#frames')
     await check('frames')
+    await checkHorizontalFit()
     const time=await p.locator('#records .row time').first().innerText()
     await check('keyboard')
     await click('[data-filter="1"]')

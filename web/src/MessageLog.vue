@@ -195,7 +195,9 @@ const headers=computed(()=>raw.value?['时间','方向','十六进制原文']:['
 function refreshWidths() {
   const el=grid.value
   if(!el)return
-  gridWidth.value=el.clientWidth
+  // clientWidth rounds up at fractional DPI. The records block spans the
+  // actual viewport inside the vertical scrollbar, even when rows overflow.
+  gridWidth.value=records.value?.getBoundingClientRect().width ?? el.clientWidth
   const widths=actualWidths.value
   el.style.setProperty('--round-cols',widths.map(w=>w+'px').join(' '))
   el.style.setProperty('--round-min',widths.reduce((a,b)=>a+b,24)+'px')

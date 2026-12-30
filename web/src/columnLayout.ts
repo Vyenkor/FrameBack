@@ -2,7 +2,7 @@ import { reactive } from 'vue'
 export const roundWidths = reactive<(number|null)[]>([null,null,null,null,null])
 export const minimum = [32,102,128,92,72]
 export function roundLayout(width:number) {
-  const space=width-44
+  const space=Math.floor(width)-44
   const index=roundWidths[0]??(space<656?36:56)
   const time=roundWidths[1]??(space<656?104:128)
   const elapsed=roundWidths[4]??100

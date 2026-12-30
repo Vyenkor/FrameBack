@@ -159,6 +159,13 @@ export async function compactReference(page) {
   await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
   await page.addStyleTag({ path: path.join(root, 'web/src/message-tools.css') })
   await page.evaluate(() => {
+    // Feed the original Graphite column calculation the whole pixels that fit
+    // inside its scrollport. The production WebView keeps native measurements.
+    const records = document.querySelector('#records')
+    Object.defineProperty(document.querySelector('#grid'), 'clientWidth', {
+      get: () => Math.floor(records.getBoundingClientRect().width)
+    })
+
     // The reference rebuilds the mode buttons whenever the editor changes.
     const request = document.querySelector('#request')
     const rawFirst = () => {
