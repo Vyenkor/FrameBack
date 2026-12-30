@@ -251,7 +251,6 @@ function remove() {
   close(false)
   reveal(mode.value === '删除报文' ? view.folder : '')
 }
-
 type DragSource = { folder: string, packet?: string }
 type DropHint = { id: string, edge: 'before' | 'after' | 'inside' }
 let source: DragSource | undefined
@@ -272,11 +271,10 @@ function startMove(e: DragEvent, f: Folder, p?: Packet) {
 function targetAt(e: DragEvent, f: Folder, p?: Packet): DropHint | undefined {
   if (!source || searching.value) return
   if (source.packet && !p) return {id:f.id, edge:'inside'}
-  if (!source.packet && p) return
   const id = source.packet && p ? p.id : f.id
   if (id === (source.packet ?? source.folder)) return
   const row = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  const before = e.clientY < row.top + row.height / 2
+  const before = (source.packet || !p) && e.clientY < row.top + row.height / 2
   return {id, edge:before ? 'before' : 'after'}
 }
 function over(e: DragEvent, f: Folder, p?: Packet) {
@@ -292,49 +290,41 @@ function leave(e: DragEvent) {
     hint.value = undefined
   }
 }
-function move(from: DragSource | undefined, to: Folder | undefined, index?: number) {
-  if (!from || !to) return
+function move(from: DragSource, to: Folder, index: number) {
   if (!update(lib => {
     if (from.packet) movePacket(lib,from.packet,to.id,index)
     else {
-      const list = lib.folders
-      const pos = list.findIndex(f => f.id === from.folder)
-      const target = list.findIndex(f => f.id === to.id)
-      if (pos < 0 || target < 0 || pos === target) return
-      const dest = index ?? target
-      list.splice(dest,0,...list.splice(pos,1))
+      const pos = lib.folders.findIndex(f => f.id === from.folder)
+      if (pos < 0 || index < 0 || pos === index) return
+      lib.folders.splice(index,0,...lib.folders.splice(pos,1))
     }
   })) return
-  close(false)
-  reveal(from.packet ? to.id : from.folder,from.packet || '')
+  if (from.packet) reveal(to.id,from.packet)
 }
 function drop(e: DragEvent, f: Folder, p?: Packet) {
   const from = source
   const target = targetAt(e,f,p)
   endMove()
   if (!from || !target) return
-  if (from.packet) {
-    if (target.edge === 'inside') { move(from, f); return }
-    const packets = f.packets.filter(item => item.id !== from.packet)
-    const idx = packets.findIndex(item => item.id === p!.id)
-    if (idx < 0) return
-    move(from, f, idx + (target.edge === 'after' ? 1 : 0))
-  } else {
-    const rest = folders.value.filter(item => item.id !== from.folder)
-    const idx = rest.findIndex(item => item.id === f.id)
-    if (idx < 0) return
-    move(from, f, idx + (target.edge === 'after' ? 1 : 0))
-  }
+  // Resolve insertion edges against the list after the dragged row is removed.
+  const rows = from.packet ? f.packets : folders.value
+  const old = rows.findIndex(row => row.id === (from.packet ?? from.folder))
+  const boundary = target.edge === 'inside' ? rows.length :
+    rows.findIndex(row => row.id === target.id) + Number(target.edge === 'after')
+  const index = old >= 0 && old < boundary ? boundary - 1 : boundary
+  if (index !== old) move(from,f,index)
+}
+function reorderKey(e: KeyboardEvent, f: Folder, p?: Packet) {
+  if (searching.value || !e.altKey || !['ArrowUp','ArrowDown'].includes(e.key)) return
+  e.preventDefault()
+  const rows = p ? f.packets : folders.value
+  const index = rows.findIndex(row => row.id === (p ?? f).id) + (e.key === 'ArrowUp' ? -1 : 1)
+  if (index < 0 || index >= rows.length) return
+  const button = e.currentTarget as HTMLElement
+  move({folder:f.id, packet:p?.id},f,index)
+  nextTick(() => button.focus())
 }
 const packetAction = computed(() => mode.value === '报文操作')
-const position = computed(() => packetAction.value ? group.value.packets.findIndex(p => p.id === view.packet) :
-  folders.value.indexOf(group.value))
-function step(delta:number) {
-  if (searching.value) return
-  const f = group.value
-  const target = position.value + delta
-  move({folder:f.id,packet:packetAction.value ? view.packet : undefined},packetAction.value ? f : folders.value[target],target)
-}
 async function copyHex() {
   const hex = selected.value?.hex
   if (!hex) return
@@ -428,19 +418,21 @@ function send() {
         aria-label="搜索报文库" placeholder="搜索名称或 HEX" @keydown.esc="onQueryEsc" /></label>
       <div v-if="storageError" class="bad" role="alert">{{ storageError }}</div>
       <div ref="list" class="libraryList" @dragend="endMove" @dragleave="leave">
-        <div v-for="f in visible" :key="f.id" class="libraryGroup">
+        <div v-for="f in visible" :key="f.id" class="libraryGroup" :data-drop="hint?.id===f.id ? hint.edge : undefined">
           <div class="folderLine" :class="{chosen:f.id===view.folder && !view.packet}"
-            :data-drop="hint?.id===f.id ? hint.edge : undefined"
-            :draggable="!searching" @dragstart="startMove($event,f)" @dragover="over($event,f)" @drop.prevent="drop($event,f)">
-            <button class="folderName" :aria-expanded="expanded(f)" :aria-label="f.name" @click="fold(f)">
+            @dragover="over($event,f)" @drop.prevent="drop($event,f)">
+            <button class="folderName" :draggable="!searching" @dragstart="startMove($event,f)"
+              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @keydown="reorderKey($event,f)"
+              :aria-expanded="expanded(f)" :aria-label="f.name" @click="fold(f)">
               <Icon name="next" class="folderChevron"/><Icon v-if="f.id" name="folder"/><span>{{ f.name }}</span><small>{{ f.packets.length }}</small>
             </button>
             <button class="icon dots" :aria-label="f.name+' 文件夹操作'" data-tip="文件夹操作" @click="select(f);show('文件夹操作')"><Icon name="more"/></button>
           </div>
           <template v-if="expanded(f)">
             <button v-for="p in f.packets" :key="p.id" class="libraryItem" :class="{chosen:p.id===view.packet}"
-              :data-drop="hint?.id===p.id ? hint.edge : undefined"
               :aria-pressed="p.id===view.packet" :data-tip="p.note || p.name" :draggable="!searching"
+              :data-drop="hint?.id===p.id ? hint.edge : undefined"
+              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @keydown="reorderKey($event,f,p)"
               @dragstart="startMove($event,f,p)" @dragover="over($event,f,p)" @drop.prevent="drop($event,f,p)"
               @click="select(f,p)" @dblclick="fill(p)" @contextmenu.prevent="select(f,p);show('报文操作')">
               <span>{{ p.name }}</span>
@@ -465,7 +457,7 @@ function send() {
   </div>
   <input type="file" hidden ref="file" id="libraryFile" accept=".json,application/json" @change="readFile"/>
   <dialog id="libraryDialog" ref="dialog" aria-labelledby="libraryTitle" @cancel.prevent="close()">
-    <div class="bar"><h2 id="libraryTitle">{{ mode }}</h2>
+    <div class="bar"><h2 id="libraryTitle">{{ packetAction ? selected?.name : mode }}</h2>
       <button class="icon" aria-label="关闭" data-tip="关闭" @click="close()"><Icon name="close"/></button>
     </div>
     <div v-if="mode==='管理报文库'" class="libraryMenu">
@@ -473,20 +465,20 @@ function send() {
       <button @click="file?.click()">导入报文库</button>
       <button @click="download()">导出全部</button>
     </div>
-    <div v-else-if="packetAction || mode==='文件夹操作'" class="libraryMenu">
-      <template v-if="packetAction && selected">
-        <button @click="edit(selected)">编辑</button>
-        <button @click="copyHex">复制报文</button>
+    <template v-else-if="packetAction && selected">
+      <code class="packetHex" tabindex="0">{{ selected.hex }}</code>
+      <div class="packetCommands">
+        <button data-initial @click="edit(selected)">编辑</button>
         <button @click="edit(selected,true)">创建副本</button>
-      </template>
-      <template v-else-if="!packetAction">
-        <button @click="edit()">新建报文</button>
-        <button v-if="group.id" @click="editFolder(true)">重命名文件夹</button>
-        <button @click="download(group)">导出当前文件夹</button>
-      </template>
-      <button :disabled="searching || position<=0" @click="step(-1)">上移</button>
-      <button :disabled="searching || position>=(packetAction?group.packets.length:folders.length)-1" @click="step(1)">下移</button>
-      <button v-if="(packetAction && selected) || (!packetAction && group.id)" class="dangerBtn" @click="show(packetAction?'删除报文':'删除文件夹')">删除</button>
+        <button class="icon" aria-label="复制报文" data-tip="复制报文" @click="copyHex"><Icon name="copy" /></button>
+        <button class="icon" aria-label="删除报文" data-tip="删除报文" @click="show('删除报文')"><Icon name="trash" /></button>
+      </div>
+    </template>
+    <div v-else-if="mode==='文件夹操作'" class="libraryMenu">
+      <button @click="edit()">新建报文</button>
+      <button v-if="group.id" @click="editFolder(true)">重命名文件夹</button>
+      <button @click="download(group)">导出当前文件夹</button>
+      <button v-if="group.id" class="dangerBtn" @click="show('删除文件夹')">删除</button>
     </div>
     <form v-else-if="editing || mode==='新建文件夹' || mode==='重命名文件夹'" @submit.prevent="save">
       <label>名称<input id="packetName" v-model="draft.name" maxlength="80" data-initial autocomplete="off"
