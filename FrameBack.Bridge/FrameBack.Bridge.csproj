@@ -7,5 +7,6 @@
   <ItemGroup>
     <ProjectReference Include="../FrameBack.Protocol/FrameBack.Protocol.csproj" />
     <ProjectReference Include="../FrameBack.Transport/FrameBack.Transport.csproj" />
+    <InternalsVisibleTo Include="FrameBack.Bridge.Tests" />
   </ItemGroup>
 </Project>

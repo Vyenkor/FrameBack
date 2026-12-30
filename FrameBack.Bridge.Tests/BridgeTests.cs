@@ -148,4 +148,109 @@ public sealed class BridgeTests : IAsyncLifetime
         await Call(new { id = 8, action = "closeSession", session = "s1" });
         Assert.Equal(0, await second.GetStream().ReadAsync(new byte[1]).AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
     }
+
+    private sealed class ControlledSerialWire : IWire
+    {
+        public readonly List<byte[]> Written = [];
+        public readonly Channel<byte[]> Inbound = Channel.CreateUnbounded<byte[]>();
+        public bool Disposed;
+
+        public async ValueTask<int> ReadAsync(byte[] buffer, CancellationToken token)
+        {
+            var chunk = await Inbound.Reader.ReadAsync(token);
+            chunk.CopyTo(buffer, 0);
+            return chunk.Length;
+        }
+
+        public ValueTask<int> WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken token)
+        {
+            Written.Add(bytes.ToArray());
+            return new(bytes.Length);
+        }
+
+        public void Dispose()
+        {
+            Disposed = true;
+            Inbound.Writer.TryComplete();
+        }
+    }
+
+    [Fact]
+    public async Task RtuLibraryRawSendWritesExactSavedBytesOnceWithoutAppendingCrc()
+    {
+        var wire = new ControlledSerialWire();
+        var responses = new ConcurrentDictionary<long, JsonElement>();
+        var events = Channel.CreateUnbounded<JsonElement>();
+        await using var bridge = new DesktopBridge(json =>
+        {
+            var message = JsonSerializer.Deserialize<JsonElement>(json);
+            if (message.GetProperty("type").GetString() == "event")
+                events.Writer.TryWrite(message);
+            else responses[message.GetProperty("id").GetInt64()] = message;
+        }, _ => { }, null, (endpoint, publish, _) =>
+        {
+            Assert.Equal("RTU", endpoint.Protocol);
+            Assert.Equal("COM3", endpoint.Serial);
+            return Task.FromResult(new Link(wire, tcp: false, publish, 3000));
+        });
+
+        async Task<JsonElement> SendCmd(object command, string? error = null)
+        {
+            var json = JsonSerializer.Serialize(command);
+            var id = JsonSerializer.Deserialize<JsonElement>(json).GetProperty("id").GetInt64();
+            await bridge.DispatchAsync(Origin.Page, json).WaitAsync(TimeSpan.FromSeconds(6));
+            Assert.True(responses.TryRemove(id, out var response));
+            Assert.Equal(error, response.GetProperty("error").GetString());
+            return response.GetProperty("data");
+        }
+
+        async Task<JsonElement> NextEvent(string kind)
+        {
+            var message = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.Equal("rtu1", message.GetProperty("session").GetString());
+            Assert.Equal(2, message.GetProperty("generation").GetInt32());
+            var data = message.GetProperty("data");
+            Assert.Equal(kind, data.GetProperty("type").GetString());
+            return data;
+        }
+
+        var rtuEndpoint = new
+        {
+            protocol = "RTU", ip = "", port = 0,
+            serial = "COM3", speed = 9600, bits = 8, parity = "无", stop = 1
+        };
+        await SendCmd(new { id = 1, action = "create", protocol = "RTU", session = "rtu1" });
+        var generation = await SendCmd(new { id = 2, action = "open", session = "rtu1", endpoint = rtuEndpoint });
+        Assert.Equal(2, generation.GetInt32());
+
+        // Editor draft has CRC enabled and computes CRC-16/MODBUS.
+        var draftWithCrc = await SendCmd(new { id = 3, action = "preview", session = "rtu1", kind = "crc", version = 1, text = "01 03 00 00 00 02" });
+        Assert.Equal("01 03 00 00 00 02 C4 0B", draftWithCrc.GetProperty("hex").GetString());
+
+        // Library send submits its own raw revision without auto-CRC.
+        const string savedHex = "01 03 00 00 00 02";
+        var libraryPreview = await SendCmd(new { id = 4, action = "preview", session = "rtu1", kind = "raw", version = 2, text = savedHex });
+        Assert.Equal(savedHex, libraryPreview.GetProperty("hex").GetString());
+        await SendCmd(new { id = 5, action = "send", session = "rtu1", generation = 2, version = 2, text = savedHex });
+
+        Assert.Single(wire.Written);
+        Assert.Equal("010300000002", Convert.ToHexString(wire.Written[0]));
+        Assert.Equal(savedHex, (await NextEvent("tx")).GetProperty("hex").GetString());
+
+        // Duplicate send of the same confirmed revision is rejected while waiting and after reply.
+        await SendCmd(new { id = 6, action = "send", session = "rtu1", generation = 2, version = 2, text = savedHex }, "等待回复");
+        await wire.Inbound.Writer.WriteAsync(Convert.FromHexString("010304000A0014DA35"));
+        var rx = await NextEvent("rx");
+        Assert.Equal("01 03 04 00 0A 00 14 DA 35", rx.GetProperty("hex").GetString());
+        Assert.Equal("reply", rx.GetProperty("status").GetString());
+        await SendCmd(new { id = 7, action = "send", session = "rtu1", generation = 2, version = 2, text = savedHex }, "报文已更新，请核对后发送");
+
+        // Re-validating the editor draft still appends CRC as configured.
+        var restoredDraft = await SendCmd(new { id = 8, action = "preview", session = "rtu1", kind = "crc", version = 3, text = "01 03 00 00 00 02" });
+        Assert.Equal("01 03 00 00 00 02 C4 0B", restoredDraft.GetProperty("hex").GetString());
+        Assert.Single(wire.Written);
+
+        await SendCmd(new { id = 9, action = "closeSession", session = "rtu1" });
+        Assert.True(wire.Disposed);
+    }
 }
