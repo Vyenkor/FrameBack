@@ -6,7 +6,7 @@ import ConnectionFields from './ConnectionFields.vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{ s: Session, controller: Controller, ports: string[] }>()
-const emit = defineEmits<{ refresh: [], connecting: [], tabKey: [event: KeyboardEvent] }>()
+const emit = defineEmits<{ refresh: [], connecting: [session: Session], tabKey: [event: KeyboardEvent] }>()
 const action = computed(() => {
   const tcp = props.s.protocol === 'TCP'
   if (props.s.opening) return tcp ? '连接中' : '正在打开'
@@ -53,9 +53,9 @@ async function apply() {
   changed.value = false
   if (s.generation) {
     await props.controller.connect(s)
-    if (!card.value || s.closed) return
+    if (s.closed) return
     if (s.generation || s.linkError) {
-      if (s.linkError) {
+      if (s.linkError && card.value) {
         if (!card.value.matches(':popover-open')) card.value.showPopover()
         draft.value = next
         changed.value = false
@@ -69,7 +69,7 @@ async function apply() {
 }
 async function connect() {
   const s = props.s
-  if (!s.generation) emit('connecting')
+  if (!s.generation) emit('connecting', s)
   await props.controller.connect(s)
   await nextTick()
   if (s.closed || !card.value) return

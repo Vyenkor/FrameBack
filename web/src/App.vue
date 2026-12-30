@@ -265,7 +265,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
     <div id="sessionTabs" ref="topTabs" role="tablist" aria-label="会话标签" @wheel="scrollTabs">
       <div class="tabGroup" v-for="tab in workspace.tabs" :key="tab.id" role="presentation" @auxclick.middle.prevent="closeTab(tab)">
         <ConnectionCard v-if="device && controller && tab.id === device.id" :s="device" :ports="ports" :controller="controller"
-          @refresh="refreshCurrent" @connecting="workspace.history.record(device)" @tab-key="headerKey($event, tab)" />
+          @refresh="refreshCurrent" @connecting="workspace.history.record($event)" @tab-key="headerKey($event, tab)" />
         <button v-else role="tab" :aria-selected="tab.id === current.id" :tabindex="tab.id === current.id ? 0 : -1"
           :data-link="isDevice(tab) ? linkIndicator(tab) : undefined"
           :title="tab.protocol === 'home' ? tabName(tab) : tab.protocol + '　' + tabName(tab)"
