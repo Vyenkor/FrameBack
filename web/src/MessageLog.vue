@@ -180,7 +180,7 @@ function resetWidth(i:number) {
   if(raw.value) resetColumnWidth(i===0?0:1)
   else if(i===4) {
     const elapsed = roundWidths[4] ?? 100
-    if(actualWidths.value[4] !== 100 && roundWidths[3] !== null) {
+    if(actualWidths.value[4] !== 100) {
       roundWidths[3] = elapsed === 100 ? null : elapsed + 100
     } else {
       roundWidths[4] = null
