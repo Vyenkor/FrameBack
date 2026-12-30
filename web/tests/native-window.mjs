@@ -45,7 +45,7 @@ try {
   await verifyCaption('home')
   await create(p, 'TCP', peer.port)
   // Dragging from a section label must not select the whole device workspace.
-  const from = await p.locator('#linkCard h2').boundingBox()
+  const from = await p.locator('#streamTools h2').boundingBox()
   const to = await p.locator('#records .empty').boundingBox()
   await p.mouse.move(from.x+24,from.y+8)
   await p.mouse.down()
@@ -55,10 +55,12 @@ try {
   await p.locator('#records .empty').click()
   await p.keyboard.press('Control+a')
   assert.equal(await p.evaluate(()=>getSelection().toString()),'')
+  await p.click('#editLink')
   for (const selector of ['.side span','#streamTools h2','#linkCard label','#streamTools button','#head .th','.empty']) {
     assert.equal(await p.locator(selector).first().evaluate(el=>getComputedStyle(el).userSelect),'none',selector)
   }
   for (const selector of ['#ip','#port','#raw']) {
+    if (selector==='#raw') await p.keyboard.press('Escape')
     if (selector==='#raw') await p.fill(selector,'00 F1 00')
     await p.locator(selector).press('Control+a')
     assert.ok(await p.locator(selector).evaluate(el=>el.selectionStart===0 && el.selectionEnd===el.value.length && el.value.length>0))

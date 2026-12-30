@@ -153,10 +153,59 @@ export async function compactReference(page) {
     #sim{width:80px}
     #toggleLibrary{margin-left:auto;flex:none}
     #toggleLibrary svg{scale:-1 1}
-    body:has(#linkCard[hidden]) #toggleLibrary{display:none}
-    body:has(#linkCard:not([hidden])) #sim{margin-left:0}
+    body:has(#logPanel[hidden]) #toggleLibrary{display:none}
+    body:has(#logPanel:not([hidden])) #sim{margin-left:0}
   `})
   await page.addStyleTag({ path: path.join(root, 'web/src/session-actions.css') })
+  await page.addStyleTag({ path: path.join(root, 'web/src/connection.css') })
+  await page.evaluate(() => {
+    // Graphite redraws its navigation and its connection fields independently.
+    const card = document.querySelector('#linkCard')
+    card.popover = 'auto'
+    let action
+    function placeConnection() {
+      const button = card.querySelector('#connect')
+      if (button) {
+        action?.remove()
+        action = button
+        button.remove()
+        card.querySelector('#editLink')?.remove()
+        if (s.editLink) {
+          const bar = card.querySelector('.bar')
+          bar.innerHTML = '<strong>Modbus ' + s.mode + '</strong><span class="linked">已连接</span><time id="elapsed" class="mono"></time>'
+          duration()
+          const actions = document.createElement('div')
+          actions.className = 'linkActions'
+          actions.innerHTML = '<button class="lite">取消</button>'
+          actions.append(card.querySelector('#applyLink'))
+          card.append(actions)
+        }
+      }
+      Array.from(topTabs.children).forEach((group, i) => {
+        const tab = group.firstElementChild, item = openTabs[i]
+        if (isStart(item) || isShell(item)) return
+        tab.dataset.link = item.online ? 'online' : 'offline'
+        if (item !== s) return
+        if (!tab.id) {
+          tab.id = 'editLink'
+          tab.insertAdjacentHTML('beforeend',icon('down'))
+          tab.onclick = null
+          tab.setAttribute('popovertarget','linkCard')
+        }
+        tab.setAttribute('aria-expanded',String(!!s.editLink))
+        if (action) group.querySelector('.tabClose').before(action)
+      })
+      revealTab()
+    }
+    card.onbeforetoggle = event => {
+      s.editLink = event.newState === 'open' ? {...s} : null
+      link()
+    }
+    const observer = new MutationObserver(placeConnection)
+    observer.observe(topTabs,{childList:true})
+    observer.observe(card,{childList:true})
+    placeConnection()
+  })
   await page.addStyleTag({ path: path.join(root, 'web/src/message-tools.css') })
   await page.evaluate(() => {
     // Feed the original Graphite column calculation the whole pixels that fit

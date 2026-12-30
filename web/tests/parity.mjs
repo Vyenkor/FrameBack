@@ -10,7 +10,7 @@ const css = await fs.readFile(path.join(root, 'web/src/prototype.css'), 'utf8')
 assert.equal(css.trim().replaceAll('\r',''), reference.match(/<style>([\s\S]*?)<\/style>/)[1].trim().split(/\r?\n/).filter(line => !line.trim().startsWith('#sim') && !line.includes('交互探索页')).join('\n'))
 const rows = []
 const selectors = ['#toggleLibrary','#toggleMetrics','#metricsDrawer','#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.sideGroupToggle', '.sideGroupToggle > span', '.sideGroupClip', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
-  '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
+  '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section:not(#linkCard)', '#linkCard', '#applyLink', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
   '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#metrics .volume', '#metrics b',
   '.foldBtn', '#head select[aria-label="结果"]', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
   '.editorBody', '.rawField', '#request textarea', '#tool textarea', '.previewLine', '#summary', '#send', '#motion', 'dialog[open]', '#setup[open] button',
@@ -239,7 +239,7 @@ async function scenario(width, height, scale) {
     const pair=once(peer.server,'connection')
     await p.click('#connect')
     const [socket]=await pair
-    await p.waitForSelector('#editLink')
+    await p.waitForSelector('#connect[aria-label="断开"]')
     await ref.evaluate(()=>{s.online=true;s.connectedAt=Date.now();draw()})
     await check('empty')
     await click('#editLink')
@@ -460,7 +460,7 @@ async function scenario(width, height, scale) {
       },actualPort)
       await check('create-rtu')
       for (const view of [p,ref]) await view.click('#confirm')
-      await p.waitForSelector('#serial')
+      await p.waitForSelector('#connect[aria-label="打开串口"]')
       assert.deepEqual(await p.locator('#request [data-mode]').allTextContents(),['原始十六进制','读取','写入'])
       assert.equal(await p.locator('#request [data-mode]').first().getAttribute('aria-pressed'),'true')
       for (const view of [p,ref]) await view.selectOption('#motion','auto',{force:true})

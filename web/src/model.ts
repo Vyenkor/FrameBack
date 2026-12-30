@@ -57,6 +57,8 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
 export const activeForm = (s: Session) => s.write ? s.writing : s.reading
 export const endpoint = (s: Session) => s.protocol === 'TCP'
   ? (s.params.ip || '—') + ':' + (s.params.port || '—') : s.params.serial || '—'
+export const linkIndicator = (s: Session) => s.opening || s.disconnecting ? 'pending'
+  : s.linkError ? 'error' : s.generation ? 'online' : 'offline'
 export const compactName = (name: string) => name.length > 18 ? name.slice(0, 8) + '…' + name.slice(-8) : name
 export function linkStatus(s: Session) {
   const tcp = s.protocol === 'TCP'

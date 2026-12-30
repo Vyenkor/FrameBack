@@ -352,6 +352,8 @@ try {
   await expectBytes('00 C1')
   await txCount(14)
   socket.end()
+  await p.waitForSelector('#editLink[data-link=error]')
+  await click('#editLink')
   await p.waitForSelector('#linkError:visible')
   await status('已停止，已发送 1 次')
   await verifyIdle()

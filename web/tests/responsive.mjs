@@ -35,6 +35,15 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
     await measure('start')
     await create(p)
     await measure('raw')
+    await p.click('#editLink')
+    await measure('connection')
+    const popup = await p.locator('#linkCard').boundingBox()
+    const address = await p.locator('#editLink').boundingBox()
+    assert.ok(popup.y >= address.y + address.height && popup.y + popup.height <= h)
+    assert.ok(popup.x >= 0 && popup.x + popup.width <= w)
+    assert.ok(await p.locator('#editLink span').evaluate(el => el.clientWidth > 0))
+    await p.click('#linkCard .lite')
+    assert.ok(await p.isHidden('#linkCard'))
     if (w === 641) {
       const offset = await p.locator('#grid').evaluate(el => {
         el.scrollLeft = el.scrollWidth

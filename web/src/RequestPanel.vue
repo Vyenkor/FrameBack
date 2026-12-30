@@ -186,7 +186,7 @@ function shortcuts(e: KeyboardEvent) {
     input?.focus(); input?.select()
   } else if (e.key === 'Enter' && !target.closest('#library,#toggleLibrary,#savePacket')) {
     e.preventDefault()
-    if (!e.repeat && !s.folded.request && !target.closest('#linkCard,#settings,#streamTools,#metricsDrawer,#filterBox')) send()
+    if (!e.repeat && !s.folded.request && !target.closest('#sessionTabs,#linkCard,#settings,#streamTools,#metricsDrawer,#filterBox')) send()
   }
 }
 onMounted(() => document.addEventListener('keydown', shortcuts))
