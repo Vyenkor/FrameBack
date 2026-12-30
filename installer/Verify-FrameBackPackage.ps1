@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.0', [switch]$BundleWebView2)
 
 $ErrorActionPreference = 'Stop'
@@ -54,7 +54,7 @@ foreach ($asset in $assets) {
         throw "Prototype-only content in $file"
     }
 }
-foreach ($feature in '新建标签页','历史会话','PowerShell','CMD','工作目录','清除筛选','恢复列宽','字节对比','撤销','定时发送','数据转换','CRC-16/MODBUS') {
+foreach ($feature in '新建标签页','历史会话','PowerShell','CMD','工作目录','清除筛选','双击还原','字节对比','撤销','定时发送','数据转换','CRC-16/MODBUS') {
     if (!$webCode.Contains($feature)) { throw "Missing product feature $feature" }
 }
 $hash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
