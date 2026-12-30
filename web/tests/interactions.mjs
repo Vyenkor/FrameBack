@@ -42,6 +42,16 @@ async function run() {
   await p.emulateMedia({ reducedMotion: 'no-preference' })
   await create(p, 'TCP', peer.port)
   await p.fill('#raw','01 02 03 04')
+  const modeButtons = p.locator('#request [data-mode]')
+  assert.deepEqual(await modeButtons.allTextContents(),['原始十六进制','读取','写入'])
+  const selected = p.locator('#request [data-mode][aria-pressed=true]')
+  assert.equal(await selected.innerText(),'原始十六进制')
+  for (const [key,expected] of [['ArrowRight','读取'],['ArrowRight','写入'],['ArrowRight','原始十六进制'],
+    ['ArrowLeft','写入'],['ArrowLeft','读取'],['ArrowLeft','原始十六进制']]) {
+    await selected.press(key)
+    assert.equal(await selected.innerText(),expected)
+  }
+  assert.equal(await p.inputValue('#raw'),'01 02 03 04')
   const start = await geometry()
   assert.equal((await box('#raw')).height,32)
   assert.equal(await p.locator('.foldBtn').count(),1)

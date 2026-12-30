@@ -448,6 +448,8 @@ async function scenario(width, height, scale) {
       await check('create-rtu')
       for (const view of [p,ref]) await view.click('#confirm')
       await p.waitForSelector('#serial')
+      assert.deepEqual(await p.locator('#request [data-mode]').allTextContents(),['原始十六进制','读取','写入'])
+      assert.equal(await p.locator('#request [data-mode]').first().getAttribute('aria-pressed'),'true')
       for (const view of [p,ref]) await view.selectOption('#motion','auto',{force:true})
       await check('rtu')
       for (const view of [p,ref]) await view.click('[data-mode="0"]')
