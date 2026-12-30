@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { byteOrders, dataTypes } from './dataTypes'
+import { monitorConfigIssue } from './monitor'
 import type { MonitorRowConfig } from './library'
 
 export const monitorHeaders = ['启用','名称','单元/站号','功能码','地址','数据类型','字节序','比例','单位']
@@ -51,12 +52,15 @@ export function matrixToRows(matrix: unknown[][]): MonitorRowConfig[] {
     if (!order) fail('字节序无法识别')
     if (!Number.isFinite(Number(cells[7] || '1'))) fail('比例必须是数字')
     if (rows.length >= 500) fail('变量表不能超过 500 行')
-    rows.push({
+    const row: MonitorRowConfig = {
       enabled: ['是','true','1','yes'].includes(enabledText),
       name: cells[1], target: cells[2], fn: fn as MonitorRowConfig['fn'], addr: cells[4],
       type: type as MonitorRowConfig['type'], order: order as MonitorRowConfig['order'],
       scale: cells[7] || '1', unit: cells[8]
-    })
+    }
+    const issue = monitorConfigIssue(row)
+    if (issue) fail(issue)
+    rows.push(row)
   }
   if (!rows.length) throw new Error('文件中没有变量行')
   return rows

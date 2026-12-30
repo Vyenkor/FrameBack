@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { byteOrders, dataTypes, type ByteOrder, type DataType } from './dataTypes'
+import { monitorConfigIssue } from './monitor'
 import type { Connection } from './model'
 
 export type MonitorRowConfig = {
@@ -47,7 +48,7 @@ function monitorRow(value: unknown): MonitorRowConfig | undefined {
   const scale = cleanText(row.scale || '1', 24)
   if (!['1','2','3','4'].includes(fn) || !(type in dataTypes) || !(order in byteOrders)) return
   if (!/^\d+$/.test(target) || !/^\d+$/.test(addr) || !Number.isFinite(Number(scale))) return
-  return {
+  const config = {
     enabled: row.enabled !== false,
     name: cleanText(row.name, 60),
     target,
@@ -58,6 +59,7 @@ function monitorRow(value: unknown): MonitorRowConfig | undefined {
     scale,
     unit: cleanText(row.unit, 24)
   }
+  return monitorConfigIssue(config) ? undefined : config
 }
 function monitorTemplate(value: unknown): MonitorTemplate | undefined {
   if (!value || typeof value !== 'object') return

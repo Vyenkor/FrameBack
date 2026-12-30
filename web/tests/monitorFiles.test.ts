@@ -36,4 +36,16 @@ describe('monitor files', () => {
     expect(() => matrixToRows(matrix)).toThrow('第 2 行')
     expect(() => matrixToRows([matrix[1]])).toThrow('表头')
   })
+
+  it('rejects out-of-range addresses and invalid type combinations', () => {
+    const matrix = rowsToMatrix(rows)
+    matrix[1][4] = '65536'
+    expect(() => matrixToRows(matrix)).toThrow('第 2 行：地址范围')
+    const incompatible = rowsToMatrix(rows)
+    incompatible[2][5] = '浮点 32 位'
+    expect(() => matrixToRows(incompatible)).toThrow('第 3 行：数据类型不适用于当前功能码')
+    const overflow = rowsToMatrix(rows)
+    overflow[1][4] = '65535'
+    expect(() => matrixToRows(overflow)).toThrow('第 2 行：当前地址超出寄存器范围')
+  })
 })

@@ -61,18 +61,25 @@ export const monitorTypes = (fn: string) =>
 export const monitorQuantity = (row: Pick<MonitorVariable, 'fn' | 'type'>) =>
   row.fn === '1' || row.fn === '2' ? 1 : registerWidth(row.type)
 
+export function monitorConfigIssue(row: Pick<MonitorVariable, 'target' | 'fn' | 'addr' | 'type' | 'scale'>) {
+  const target = Number(row.target)
+  if (!Number.isInteger(target) || target < 0 || target > 255) return '站号或单元标识范围为 0 至 255'
+  if (!['1', '2', '3', '4'].includes(row.fn)) return '功能码必须是 01 至 04'
+  if (!monitorTypes(row.fn).includes(row.type)) return '数据类型不适用于当前功能码'
+  const addr = Number(row.addr)
+  if (!Number.isInteger(addr) || addr < 0 || addr > 65535) return '地址范围为 0 至 65535'
+  if (addr + monitorQuantity(row) > 65536) return '当前地址超出寄存器范围'
+  if (!Number.isFinite(Number(row.scale))) return '比例必须是数字'
+  return ''
+}
+
 export function variableIssue(s: Session, row: MonitorVariable) {
   const target = Number(row.target)
   const maximum = s.protocol === 'TCP' ? 255 : 247
   const minimum = s.protocol === 'TCP' ? 0 : 1
   if (!Number.isInteger(target) || target < minimum || target > maximum)
     return s.protocol === 'TCP' ? '单元标识范围为 0 至 255' : '站号范围为 1 至 247'
-  const addr = Number(row.addr)
-  if (!Number.isInteger(addr) || addr < 0 || addr > 65535) return '地址范围为 0 至 65535'
-  if (addr + monitorQuantity(row) > 65536) return '当前地址超出寄存器范围'
-  const scale = Number(row.scale)
-  if (!Number.isFinite(scale)) return '比例必须是数字'
-  return ''
+  return monitorConfigIssue(row)
 }
 
 export function monitorIssue(s: Session) {
