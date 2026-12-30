@@ -269,9 +269,12 @@ public static class Modbus
 
     private static bool Supported(int function) => function is >= 1 and <= 6 or 15 or 16;
 
-    private static bool HasValidCrc(byte[] bytes) => bytes.Length >= 4 &&
-        bytes[^2] == (byte)Crc16(bytes.AsSpan(0, bytes.Length - 2)) &&
-        bytes[^1] == (byte)(Crc16(bytes.AsSpan(0, bytes.Length - 2)) >> 8);
+    private static bool HasValidCrc(byte[] bytes)
+    {
+        if (bytes.Length < 4) return false;
+        var crc = Crc16(bytes.AsSpan(0, bytes.Length - 2));
+        return bytes[^2] == (byte)crc && bytes[^1] == (byte)(crc >> 8);
+    }
 
     private static bool TryParseHex(string text, out byte[] bytes, out string? error)
     {

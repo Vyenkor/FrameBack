@@ -36,7 +36,7 @@ internal sealed class Session(string protocol)
 
         // One confirmed revision authorizes exactly one write, including scheduled sends.
         _preview = null;
-        return (Convert.FromHexString(ready.Hex.Replace(" ", "")), ready.Fields?.Fn is "5" or "6", _crcSelected);
+        return (Convert.FromHexString(ready.Hex.Replace(" ", "")), ready.Fields?.Fn is "5" or "6" or "15" or "16", _crcSelected);
     }
 }
 
