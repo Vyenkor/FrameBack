@@ -149,4 +149,30 @@ describe('bounded, non-overlapping scheduled sends', () => {
     expect(s.resultNote).toBe('连接已变更')
     expect(seriesText(s)).toBe('发送失败，已发送 0 次')
   })
+  it('completes multi-round scheduled sending in TCP server mode without waiting for slave replies', async () => {
+    const calls: { action: string, args: any }[] = []
+    let s!: ReturnType<typeof newSession>
+    const ctl = new Controller((async (action, _id, args: any) => {
+      calls.push({ action, args })
+      if (action === 'preview') return { hex: args.text, length: args.text.split(' ').length, fields: null, error: null, invalidField: null }
+      if (action === 'send') {
+        ctl.receive(s, s.generation, { type: 'tx', time: '00:00:00.000', hex: args.text, note: '', status: '', peer: '127.0.0.1:50000' })
+      }
+      return undefined
+    }) as Call)
+    s = newSession('srv', 'TCP', { ...parameters(), role: 'server', localIp: '127.0.0.1', localPort: '5020' })
+    s.generation = 2
+    s.peers = [{ id: 'c1', address: '127.0.0.1:50000' }]
+    s.targetPeer = 'c1'
+    s.raw = body
+    await ctl.validateDraft(s)
+    expect(ctl.startSeries(s, 100, 3)).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.filter(c => c.action === 'send')).toHaveLength(3)
+    expect(running(s)).toBe(false)
+    expect(seriesText(s)).toBe('已完成 3 次　正常 3　异常 0　超时 0')
+  })
 })

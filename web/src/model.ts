@@ -319,9 +319,9 @@ export class Controller {
       if (isServer(s) && !s.closed && version === s.version) {
         s.busy = false
         s.librarySending = false
-        s.result = ''
+        if (s.result === 'waiting') s.result = ''
         const validated = this.validateDraft(s)
-        void finishRound(s, validated, () => { void this.dispatch(s) })
+        void finishRound(s, validated, () => { void this.dispatch(s) }, true)
       }
     } catch (error) {
       if (s.closed || version !== s.version) return
