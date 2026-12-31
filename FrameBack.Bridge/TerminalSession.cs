@@ -80,7 +80,11 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         {
             if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
                 throw new InvalidOperationException("命令正在运行");
-            _beforeCommand = _shell?.CaptureProcessIds();
+            try { _beforeCommand = _shell?.CaptureProcessIds(); }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException)
+            {
+                _beforeCommand = null;
+            }
         }
         try { await _input.WriteAsync(bytes).ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
