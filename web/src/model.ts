@@ -3,6 +3,8 @@ import type { Call, LinkEvent, LinkInfo, PeerInfo, Status } from './bridge'
 import { bytesToHex, decodeFormat, isFormatEmpty, type ConversionFormat } from './conversion'
 import { getMessageTableState, matchesRound } from './messageTable'
 import { beginSeries, finishRound, recordSeriesWrite, running, stopSeries, type Series } from './series'
+import { destination, isServer, stillSelected, targetIssue, type Destination } from './targets'
+export { isServer } from './targets'
 
 export type Protocol = 'TCP' | 'RTU'
 export type TcpRole = 'client' | 'server'
@@ -85,7 +87,6 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
   }
 }
 
-export const isServer = (s: Pick<Session, 'protocol' | 'params'>) => s.protocol === 'TCP' && s.params.role === 'server'
 export const activeForm = (s: Session) => s.write ? s.writing : s.reading
 export const endpoint = (s: Session) => s.protocol === 'TCP'
   ? (isServer(s)
@@ -125,7 +126,7 @@ export function linkStatus(s: Session) {
   return tcp ? '未连接' : '串口未打开'
 }
 
-const ready = (s: Session) => !!s.generation && (!isServer(s) || s.peers.length > 0) &&
+const ready = (s: Session) => !!s.generation && !targetIssue(s) &&
   !s.disconnecting && !s.busy && !s.closed && !s.validating && !s.error && !!s.preview?.length
 export const canSend = (s: Session) => !running(s) && ready(s)
 export const activeChecksum = (s: Pick<Session, 'autoCRC' | 'checksum'>): ChecksumMode =>
@@ -139,7 +140,8 @@ export function sendTip(s: Session) {
   if (s.error) return s.error
   if (s.busy) return '等待回复'
   if (!s.generation) return isServer(s) ? '请先启动监听' : s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
-  if (isServer(s) && !s.peers.length) return '等待客户端连接'
+  const issue = targetIssue(s)
+  if (issue) return issue
   if (!s.assisted && isFormatEmpty(s.sendFormat, s.raw))
     return s.sendFormat === 'HEX' ? '请输入十六进制报文' : `请输入 ${s.sendFormat} 报文`
   return '发送'
@@ -175,9 +177,10 @@ export class Controller {
     s.issue = validate(s.protocol, s.params)
     if (s.issue) return
     const p = s.params
-    const endpoint = { protocol: s.protocol, ip: p.ip, port: +p.port || 0, serial: p.serial,
+    const client = s.protocol === 'TCP' && p.role === 'client'
+    const endpoint = { protocol: s.protocol, ip: client ? p.ip : '', port: client ? +p.port : 0, serial: p.serial,
       speed: +p.speed, bits: +p.bits, parity: p.parity, stop: +p.stop, dtr: p.dtr, rts: p.rts,
-      role: p.role, localIp: p.localIp.trim(), localPort: p.localPort.trim() ? +p.localPort : 0 }
+      role: p.role, localIp: p.localIp.trim(), localPort: s.protocol === 'TCP' ? +p.localPort : 0 }
     s.opening = true
     try {
       const generation = await this.call<number>('open', s.id, { endpoint })
@@ -195,7 +198,7 @@ export class Controller {
             s.localAddress = info.local || ''
             s.remoteAddress = info.remote || ''
             s.peers = info.peers || []
-            if (s.peers.length) s.targetPeer = s.peers.at(-1)!.id
+            s.targetPeer = s.peers.length === 1 ? s.peers[0].id : ''
           }
         } catch { /* Info query is best-effort if link already closed. */ }
       }
@@ -285,14 +288,15 @@ export class Controller {
   }
 
   // A library send uses its own verified raw revision. The editor stays untouched.
-  async sendLibrary(s: Session, hex: string, generation: number, active: () => boolean) {
-    if (!active() || !generation || generation !== s.generation || (isServer(s) && !s.peers.length) ||
+  async sendLibrary(s: Session, hex: string, generation: number, active: () => boolean, saved = destination(s)) {
+    if (!active() || !generation || generation !== s.generation || !stillSelected(s, saved) ||
         s.disconnecting || s.closed || s.busy || running(s) || s.validating) return
     s.librarySending = true
-    await this.dispatch(s, hex, generation, active)
+    await this.dispatch(s, hex, generation, active, saved)
   }
 
-  private async dispatch(s: Session, packet?: string, generation = s.generation, active = () => true) {
+  private async dispatch(s: Session, packet?: string, generation = s.generation, active = () => true,
+    saved: Destination | undefined = running(s) ? s.series?.destination : destination(s)) {
     if (packet === undefined && !ready(s)) return
     const version = packet === undefined ? s.version : ++s.version
     s.busy = true
@@ -302,6 +306,7 @@ export class Controller {
       if (packet !== undefined) {
         const check = await this.call<Preview>('preview', s.id, { version, kind:'raw', text:packet })
         if (check.error || !check.length || check.hex !== packet) throw Error(check.error || '请核对报文')
+        if (generation === s.generation && !stillSelected(s, saved)) throw Error('客户端已变更，请重新确认')
         if (!active() || generation !== s.generation || s.closed || s.disconnecting || !s.busy ||
             version !== s.version || running(s)) {
           if (!s.closed && version === s.version) {
@@ -314,8 +319,7 @@ export class Controller {
           return
         }
       }
-      const target = isServer(s) ? (s.targetPeer || undefined) : undefined
-      await this.call('send', s.id, { generation, version, text: packet ?? s.preview!.hex, target })
+      await this.call('send', s.id, { generation, version, text: packet ?? s.preview!.hex, ...saved })
       if (isServer(s) && !s.closed && version === s.version) {
         s.busy = false
         s.librarySending = false
@@ -338,12 +342,11 @@ export class Controller {
   receive(s: Session, generation: number, event: LinkEvent) {
     if (s.closed || generation !== s.generation || !generation) return
     if (event.type === 'peers') {
+      const first = !s.peers.length
       s.peers = event.peers ?? []
-      if (s.targetPeer && s.targetPeer !== 'all' && !s.peers.some(p => p.id === s.targetPeer))
-        s.targetPeer = s.peers.at(-1)?.id ?? ''
-      else if (!s.targetPeer && s.peers.length)
-        s.targetPeer = s.peers.at(-1)!.id
-      if (!s.peers.length) stopSeries(s)
+      if (first && s.peers.length === 1) s.targetPeer = s.peers[0].id
+      else if (targetIssue(s)) s.targetPeer = ''
+      if (running(s) && !stillSelected(s, s.series?.destination)) stopSeries(s)
       return
     }
     if (event.type === 'closed') {

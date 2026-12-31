@@ -10,17 +10,24 @@ $issPath = Join-Path $scriptDir 'FrameBack.iss'
 $repoRoot = (Resolve-Path (Join-Path $scriptDir '..')).Path
 $artifactRoot = Join-Path $repoRoot 'artifacts'
 . (Join-Path $scriptDir 'PackageLayout.ps1')
-$standard = Get-FrameBackPackageLayout -Version '0.3.0'
-$full = Get-FrameBackPackageLayout -Version '0.3.0' -BundleWebView2
+$standard = Get-FrameBackPackageLayout -Version '0.3.1'
+$full = Get-FrameBackPackageLayout -Version '0.3.1' -BundleWebView2
 if ($standard.Setup -eq $full.Setup -or $standard.Runtime -eq $full.Runtime -or $standard.Metadata -eq $full.Metadata) { throw 'Package variants must not overwrite each other.' }
-if ($standard.Setup -ne (Join-Path $repoRoot 'release\FrameBack-0.3.0-x64-Setup.exe')) { throw 'Unexpected release path' }
+if ($standard.Setup -ne (Join-Path $repoRoot 'release\FrameBack-0.3.1-x64-Setup.exe')) { throw 'Unexpected release path' }
 $fixture = Join-Path $artifactRoot ('layout-test-' + [guid]::NewGuid().ToString('N'))
-$forbidden = New-Item -ItemType Directory -Path (Join-Path $fixture 'Agent') -Force
+New-Item -ItemType Directory -Path $fixture | Out-Null
 try {
-    $blocked = $false
-    try { Assert-FrameBackPublishTree $fixture } catch { if ($_.Exception.Message -notlike 'Unexpected release item:*') { throw }; $blocked = $true }
-    if (!$blocked) { throw 'Agent directory accepted for release' }
-} finally { [IO.Directory]::Delete($forbidden.FullName); [IO.Directory]::Delete($fixture) }
+    foreach ($name in 'Agent','AGENTS.md') {
+        $kind = if ($name -eq 'Agent') { 'Directory' } else { 'File' }
+        $forbidden = New-Item -ItemType $kind -Path (Join-Path $fixture $name)
+        try {
+            Assert-FrameBackPublishTree $fixture
+            throw "$name accepted for release"
+        } catch {
+            if ($_.Exception.Message -notlike 'Unexpected release item:*') { throw }
+        } finally { Remove-Item -LiteralPath $forbidden.FullName }
+    }
+} finally { [IO.Directory]::Delete($fixture) }
 $build = Get-Content -LiteralPath $buildPath -Raw
 $iss = Get-Content -LiteralPath $issPath -Raw
 $verify = Get-Content -LiteralPath $verifyPath -Raw
@@ -39,6 +46,7 @@ $web = Get-Content -LiteralPath (Join-Path $app 'web\package.json') -Raw | Conve
 $lock = Get-Content -LiteralPath (Join-Path $app 'web\package-lock.json') -Raw | ConvertFrom-Json -AsHashtable
 $cycle = Get-Content -LiteralPath (Join-Path $scriptDir 'Test-InstallCycle.ps1') -Raw
 $checks = [ordered]@{
+    'README downloads match the desktop version' = (Get-Content -LiteralPath (Join-Path $repoRoot 'README.md') -Raw).Contains("releases/download/v$version/FrameBack-$version-x64-Setup.exe.sha256")
     'Release versions match the desktop manifest' = $web.version -eq $version -and $lock.version -eq $version -and $lock.packages[''].version -eq $version -and $verify.Contains("'$version'") -and $build.Contains("'$version'") -and $cycle.Contains("'$version'")
     'No prototype terminal, Lab HTML or scenario selector in publish' = $verify.Contains('模拟终端') -and $verify.Contains('(?:-Lab)?') -and $verify.Contains('模拟场景')
     'The packaged UI must include the new tools' = $verify.Contains('字节对比') -and $verify.Contains('历史会话') -and $verify.Contains('CRC-16/MODBUS')
@@ -101,7 +109,7 @@ if ((Test-Path -LiteralPath $isccPath) -and (Test-Path -LiteralPath $runtimePath
         FRAMEBACK_ICON_PATH = $env:FRAMEBACK_ICON_PATH
     }
     try {
-        $env:FRAMEBACK_VERSION = '0.3.0'
+        $env:FRAMEBACK_VERSION = '0.3.1'
         $env:FRAMEBACK_PUBLISH_DIR = $scratchDir
         $env:FRAMEBACK_RUNTIME_PATH = $runtimePath
         $env:FRAMEBACK_ICON_PATH = $iconPath

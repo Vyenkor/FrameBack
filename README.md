@@ -2,7 +2,7 @@
 
 FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在同一个窗口里连接 Modbus TCP 和 Modbus RTU 设备，收发原始报文，切换到 PowerShell 或 CMD 检查本机网络和串口。
 
-[下载 FrameBack 0.3.0（Windows x64）](https://github.com/Vyenkor/FrameBack/releases/download/v0.3.0/FrameBack-0.3.0-x64-Setup.exe)　[SHA-256 校验文件](https://github.com/Vyenkor/FrameBack/releases/download/v0.3.0/FrameBack-0.3.0-x64-Setup.exe.sha256)　[更新说明](https://github.com/Vyenkor/FrameBack/releases/tag/v0.3.0)
+[下载 FrameBack 0.3.1（Windows x64）](https://github.com/Vyenkor/FrameBack/releases/download/v0.3.1/FrameBack-0.3.1-x64-Setup.exe)　[SHA-256 校验文件](https://github.com/Vyenkor/FrameBack/releases/download/v0.3.1/FrameBack-0.3.1-x64-Setup.exe.sha256)　[更新说明](https://github.com/Vyenkor/FrameBack/releases/tag/v0.3.1)
 
 ![FrameBack 连接本机 TCP 对端并读取保持寄存器](assets/frameback-tcp.png)
 
@@ -30,14 +30,15 @@ FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在
 | 任务 | 操作 |
 | --- | --- |
 | 组装请求 | 选择「读取」或「写入」，核对只读 HEX 预览。自定义功能码可在「原始十六进制」中直接发送。 |
+| 多客户端收发 | TCP 选择「服务端」，填写本地监听端口。发送前核对接收方。目标断开或广播成员变化时，定时发送会停止。 |
 | 连续采样 | 开启定时发送后立即发送第一条。上一条请求尚未结束时，下一条顺延。切换会话或断开连接会停止定时发送。 |
-| 查看事务 | 展开查看请求、响应和寄存器值。按功能码和结果筛选，导出 CSV。 |
+| 查看事务 | 展开查看请求、响应和寄存器值。按功能码和结果筛选，导出带对端地址的 CSV。 |
 | 排查数据变化 | 按时间、方向和报文内容组合筛选，选取两条报文，按字节偏移查看差异。双击历史报文可回填到发送区。 |
 | 切换设备和终端 | 用 `Ctrl+T` 新建标签页，`Ctrl+W` 关闭当前标签页。连接和终端进程仍会保留，右键侧栏选择「关闭会话」可释放资源。 |
 
 ## 安装与发布
 
-在 Windows x64 上运行 `FrameBack-0.3.0-x64-Setup.exe`。标准包内含 .NET 10，已安装 WebView2 的电脑可直接使用。缺少 WebView2 时需要联网。安装包未签名。无网现场可按[打包说明](DEVELOPMENT.md)提前构建完整离线包。
+在 Windows x64 上运行 `FrameBack-0.3.1-x64-Setup.exe`。标准包内含 .NET 10，已安装 WebView2 的电脑可直接使用。缺少 WebView2 时需要联网。安装包未签名。无网现场可按[打包说明](DEVELOPMENT.md)提前构建完整离线包。
 
 正式工程从根目录的 `FrameBack.slnx` 打开。前端在 `web`，图标在 `assets`，安装脚本在 `installer`。安装包和 SHA-256 校验文件输出到 `release`。构建缓存和测试输出在 `artifacts`。
 
@@ -55,7 +56,7 @@ dotnet run --project FrameBack.Desktop
 
 ## 验证与文档
 
-0.3.0 已通过本机 TCP 对端收发测试。RTU 实机收发仍待接入串口对端验证，详见[串口验收步骤](acceptance/serial/验收步骤.md)。
+0.3.1 已通过本机 TCP 对端收发测试。RTU 实机收发仍待接入串口对端验证，详见[串口验收步骤](acceptance/serial/验收步骤.md)。
 
 - [操作说明、测试与打包](DEVELOPMENT.md)
 - [MVP 产品设计](FrameBack-MVP产品设计.md)

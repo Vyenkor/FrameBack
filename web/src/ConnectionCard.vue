@@ -4,6 +4,7 @@ import { type Controller, type Session, isServer, linkIndicator, endpoint, local
 import { focusId, useSpinner } from './ui'
 import ConnectionFields from './ConnectionFields.vue'
 import Icon from './Icon.vue'
+import { running } from './series'
 
 const props = defineProps<{ s: Session, controller: Controller, ports: string[], localIps: string[], autoConnect?: boolean }>()
 const emit = defineEmits<{ refresh: [], connecting: [session: Session], tabKey: [event: KeyboardEvent], autoConnected: [] }>()
@@ -23,6 +24,15 @@ const card = ref<HTMLFormElement>()
 const expanded = ref(false)
 const draft = ref({ ...props.s.params })
 const changed = ref(false)
+const draftTarget = ref('')
+const targetChanged = ref(false)
+const targetLocked = computed(() => props.s.busy || props.s.validating || running(props.s))
+const staleTarget = computed(() => !!draftTarget.value && (draftTarget.value === 'all'
+  ? !props.s.peers.length : !props.s.peers.some(peer => peer.id === draftTarget.value)))
+const targetOnly = computed(() => server.value && props.s.generation && targetChanged.value && !changed.value)
+watch(() => props.s.targetPeer, value => {
+  if (expanded.value && !targetChanged.value) draftTarget.value = value
+})
 const error = computed(() => props.s.issue?.message || (!changed.value && props.s.linkError))
 const signalsOnly = computed(() => {
   const s = props.s, d = draft.value, p = s.params
@@ -70,12 +80,20 @@ function toggle(event: ToggleEvent) {
   if (expanded.value) {
     draft.value = { ...props.s.params }
     changed.value = false
+    draftTarget.value = props.s.targetPeer
+    targetChanged.value = false
     if (props.s.protocol === 'TCP') emit('refresh')
   } else props.s.issue = null
 }
 async function apply() {
   const s = props.s, next = { ...draft.value }
-  if (!expanded.value || s.busy || locked.value) return
+  if (!expanded.value || s.busy || locked.value || staleTarget.value || (targetChanged.value && targetLocked.value)) return
+  if (targetOnly.value) {
+    s.targetPeer = draftTarget.value
+    targetChanged.value = false
+    card.value?.hidePopover()
+    return
+  }
   s.issue = validate(s.protocol, next)
   if (s.issue) { focusId(s.issue.key); return }
   changed.value = false
@@ -148,16 +166,18 @@ onMounted(() => {
         :invalid="s.issue?.key" @refresh="emit('refresh')" @change="s.issue = null; changed = true" />
       <div v-if="server && s.generation && s.peers.length" class="peerList">
         <label>已连入客户端（{{ s.peers.length }}）
-          <select id="linkPeerTarget" v-model="s.targetPeer">
+          <select id="linkPeerTarget" v-model="draftTarget" :disabled="targetLocked" @change="targetChanged = true">
+            <option v-if="!draftTarget" value="" disabled>请选择客户端</option>
+            <option v-if="staleTarget" :value="draftTarget" disabled>客户端已断开，请选择客户端</option>
             <option v-for="peer in s.peers" :key="peer.id" :value="peer.id">{{ peer.address }}</option>
-            <option v-if="s.peers.length > 1" value="all">全部客户端（{{ s.peers.length }}）</option>
+            <option v-if="s.peers.length > 1 || draftTarget === 'all'" value="all">全部客户端（{{ s.peers.length }}）</option>
           </select>
         </label>
       </div>
       <div class="bad" id="linkError" role="alert" :hidden="!error">{{ error }}</div>
       <div class="linkActions">
         <button type="button" class="lite" @click="card?.hidePopover()">取消</button>
-        <button id="applyLink" class="primary" :disabled="s.busy || locked">{{ applyLabel }}</button>
+        <button id="applyLink" class="primary" :disabled="s.busy || locked || staleTarget || (targetChanged && targetLocked)">{{ targetOnly ? '应用' : applyLabel }}</button>
       </div>
     </form>
   </Teleport>

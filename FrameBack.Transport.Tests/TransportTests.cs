@@ -331,6 +331,38 @@ public class TransportTests
     }
 
     [Fact]
+    public async Task TcpServerRequiresExplicitTargetAndRejectsDisconnectedClient()
+    {
+        var listenPort = FreeLoopbackPort();
+        var events = Channel.CreateUnbounded<LinkEvent>();
+        var endpoint = new Endpoint("TCP", "", 0, "", 9600, 8, "无", 1,
+            Role: "server", LocalIp: "127.0.0.1", LocalPort: listenPort);
+        await using var server = await Link.OpenAsync(endpoint, e => events.Writer.TryWrite(e), default);
+        async Task<LinkEvent> NextPeers()
+        {
+            while (true)
+            {
+                var ev = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+                if (ev.Type == "peers") return ev;
+            }
+        }
+        using var c1 = new TcpClient();
+        await c1.ConnectAsync(IPAddress.Loopback, listenPort);
+        var first = (await NextPeers()).Peers![0];
+        using var c2 = new TcpClient();
+        await c2.ConnectAsync(IPAddress.Loopback, listenPort);
+        await NextPeers();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => server.SendAsync([0x11], false, default));
+        Assert.False(c1.GetStream().DataAvailable);
+        Assert.False(c2.GetStream().DataAvailable);
+        c1.Dispose();
+        await NextPeers();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => server.SendAsync([0x22], false, default, false, first.Id));
+        Assert.False(c2.GetStream().DataAvailable);
+    }
+
+    [Fact]
     public async Task TcpServerListensAcceptsMultipleClientsRoutesAndBroadcastsRealBytes()
     {
         var listenPort = FreeLoopbackPort();
@@ -362,6 +394,14 @@ public class TransportTests
 
         var p1 = peers2.Peers[0];
         var p2 = peers2.Peers[1];
+        var confirmedIds = new[] { p1.Id, p2.Id };
+        var changed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            server.SendAsync([0x77], false, default, false, "all", [p1.Id]));
+        Assert.Equal("客户端已变更，请重新确认", changed.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            server.SendAsync([0x77], false, default, false, "all", [p1.Id, p1.Id]));
+        Assert.False(c1.GetStream().DataAvailable);
+        Assert.False(c2.GetStream().DataAvailable);
         await c1.GetStream().WriteAsync(new byte[] { 0x41, 0x54 });
         var rx = await Next("rx");
         Assert.Equal("41 54", rx.Hex);
@@ -386,11 +426,22 @@ public class TransportTests
         Assert.Equal(new byte[] { 0xAA, 0x55 }, buf1[..n1b]);
         Assert.Equal(new byte[] { 0xAA, 0x55 }, buf2[..n2]);
 
+        // A confirmed snapshot sends to exactly those clients, independent of order.
+        await server.SendAsync([0xBB], false, default, false, "all", [p2.Id, p1.Id]);
+        Assert.Equal(1, await c1.GetStream().ReadAsync(buf1).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0xBB, buf1[0]);
+        Assert.Equal(1, await c2.GetStream().ReadAsync(buf2).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0xBB, buf2[0]);
+
         // Closing c1 removes it from peer list while keeping c2 and the listener alive.
         c1.Dispose();
         var peersAfter = await Next("peers");
         Assert.Single(peersAfter.Peers!);
         Assert.Equal(p2.Id, peersAfter.Peers![0].Id);
+        changed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            server.SendAsync([0x77], false, default, false, "all", confirmedIds));
+        Assert.Equal("客户端已变更，请重新确认", changed.Message);
+        Assert.False(c2.GetStream().DataAvailable);
         await c2.GetStream().WriteAsync(new byte[] { 0x01, 0x02 });
         var rx2 = await Next("rx");
         Assert.Equal("01 02", rx2.Hex);

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.0', [switch]$BundleWebView2,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '0.3.1', [switch]$BundleWebView2,
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [switch]$RefreshWebView2,
     [switch]$Offline

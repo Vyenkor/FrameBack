@@ -101,7 +101,7 @@ try {
     foreach ($script in 'Agent\Codex\tests\brand.cjs','Agent\Codex\tests\prototype.cjs','Agent\Codex\tests\graphite.cjs','web\tests\smoke.mjs','web\tests\native-window.mjs',
         'web\tests\desktop.mjs','web\tests\interactions.mjs','web\tests\dialog.mjs',
         'web\tests\workspace.mjs','web\tests\transactions.mjs','web\tests\tools.mjs','web\tests\responsive.mjs',
-        'web\tests\library.mjs',
+        'web\tests\library.mjs','web\tests\server-targets.mjs',
         'web\tests\timer-1000.mjs','web\tests\motion-parity.mjs',
         'web\tests\parity.mjs','web\tests\report.mjs') {
         if (!$withLab -and $script -match '^(Agent|.*(motion-parity|parity|report)\.mjs$)') { continue }

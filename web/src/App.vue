@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
+import type { Destination } from './targets'
 import { Controller, compactName, describe, linkIndicator } from './model'
 import { glyph, home, isDevice, modes, tabName, tabStatus, Workspace, type Tab, type WorkSession } from './workspace'
 import { stopSeries, seriesText, running } from './series'
@@ -65,11 +66,11 @@ const controller = native ? new Controller(connectBridge(native, notice => {
 if (!controller) error.value = '请从 FrameBack 桌面应用打开'
 document.body.classList.toggle('compact', compact.value)
 
-function sendLibrary(hex: string, generation: number) {
+function sendLibrary(hex: string, generation: number, saved?: Destination) {
   const target = device.value
   if (!controller || !target) return
   request.value?.hideNotice()
-  void controller.sendLibrary(target, hex, generation, () => device.value === target)
+  void controller.sendLibrary(target, hex, generation, () => device.value === target, saved)
 }
 
 function toggle() {

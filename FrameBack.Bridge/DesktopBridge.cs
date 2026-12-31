@@ -280,7 +280,7 @@ public sealed class DesktopBridge : IAsyncDisposable
         try
         {
             await connection.Link!.SendAsync(request.Bytes, request.Write, connection.Stop.Token,
-                request.CrcSelected, target).ConfigureAwait(false);
+                request.CrcSelected, target, cmd.TargetIds).ConfigureAwait(false);
             lock (_gate) Reply(cmd);
         }
         catch
