@@ -127,7 +127,7 @@ public sealed class Link : IAsyncDisposable
     {
         var time = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         var hex = bytes.IsEmpty ? "" : BitConverter.ToString(bytes.ToArray()).Replace('-', ' ');
-        long? elapsed = status is "reply" or "exception" or "timeout"
+        long? elapsed = !server && status is "reply" or "exception" or "timeout"
             ? Math.Max(0, (long)Math.Round(Stopwatch.GetElapsedTime(writtenAt, received ?? Stopwatch.GetTimestamp()).TotalMilliseconds))
             : null;
         publish(new(type, time, hex, note, status, type == "rx" && !server ? replies.MatchedHex : null, elapsed, peer, peerList));
@@ -252,7 +252,7 @@ public sealed class Link : IAsyncDisposable
                         confirmed += n;
                     }
                     sentAny = true;
-                    Emit("tx", bytes, peer: client.Address);
+                    Emit("tx", bytes, status: "reply", peer: client.Address);
                 }
                 catch (Exception ex) when (NetworkError(ex))
                 {

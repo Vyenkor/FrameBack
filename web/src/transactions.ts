@@ -60,7 +60,7 @@ export function appendEvent(s:Session, r:LinkEvent) {
   if (t.state==='接收' || !r.status) return
   t.ms = r.elapsedMs ?? undefined
   if (r.status==='reply') {
-    t.state = !r.matchedHex && t.addr==null && s.rows[t.indices[0]].hex===r.hex ? '回显' : '正常'
+    t.state = r.type==='rx' && !r.matchedHex && t.addr==null && s.rows[t.indices[0]].hex===r.hex ? '回显' : '正常'
     t.response = r.matchedHex ?? undefined
   } else t.state = r.status==='exception'?'异常':r.status==='timeout'?'超时':'失败'
 }

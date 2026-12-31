@@ -377,7 +377,7 @@ export class Controller {
       s.editingHex = false
       if (s.protocol === 'TCP') s.tid = (s.tid + 1) & 0xffff
     }
-    if (event.status && s.busy) {
+    if (!isServer(s) && event.status && s.busy) {
       s.busy = false
       s.librarySending = false
       const validated = this.validateDraft(s)

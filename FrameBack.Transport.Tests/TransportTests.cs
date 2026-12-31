@@ -369,6 +369,10 @@ public class TransportTests
 
         // Send only to c1.
         await server.SendAsync([0x4F, 0x4B], false, default, false, p1.Id);
+        var tx = await Next("tx");
+        Assert.Equal("4F 4B", tx.Hex);
+        Assert.Equal("reply", tx.Status);
+        Assert.Null(tx.ElapsedMs);
         var buf1 = new byte[16];
         var n1 = await c1.GetStream().ReadAsync(buf1).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(new byte[] { 0x4F, 0x4B }, buf1[..n1]);
