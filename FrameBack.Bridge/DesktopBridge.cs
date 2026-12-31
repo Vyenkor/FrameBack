@@ -174,11 +174,10 @@ public sealed class DesktopBridge(Action<string> post, Action<string> window,
         lock (_gate) Reply(cmd);
     }
 
-    private Task InterruptTerminalAsync(Command cmd, TerminalSession shell)
+    private async Task InterruptTerminalAsync(Command cmd, TerminalSession shell)
     {
-        shell.Interrupt();
+        await shell.InterruptAsync().ConfigureAwait(false);
         lock (_gate) Reply(cmd);
-        return Task.CompletedTask;
     }
 
     private async Task StopTerminalAsync(Command cmd, TerminalSession shell)

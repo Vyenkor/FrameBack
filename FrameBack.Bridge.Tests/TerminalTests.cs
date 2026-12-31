@@ -211,6 +211,38 @@ public sealed class TerminalTests : IAsyncLifetime
         Assert.Equal("OK", (await Run("echo OK")).Output.Trim());
     }
 
+    [Fact]
+    public async Task InterruptDoesNotKillBackgroundProcessesStartedByEarlierCommands()
+    {
+        await Call("create", protocol: "PowerShell");
+        const string startBackground = "$p = Start-Process -PassThru powershell -ArgumentList " +
+            "'-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 30'; echo $p.Id";
+        var started = await Run(startBackground);
+        using var background = Process.GetProcessById(int.Parse(started.Output.Trim()));
+        Assert.False(background.HasExited);
+
+        try
+        {
+            await Call("command", text: "ping -n 30 127.0.0.1");
+            var progress = await Next();
+            Assert.Equal("output", progress.Type);
+            Assert.NotEmpty(progress.Text);
+            await Call("interrupt");
+            while (true)
+            {
+                var (type, _, _) = await Next();
+                if (type == "done") break;
+                Assert.Equal("output", type);
+            }
+            Assert.False(background.HasExited);
+            Assert.Equal("OK", (await Run("echo OK")).Output.Trim());
+        }
+        finally
+        {
+            if (!background.HasExited) background.Kill(entireProcessTree: true);
+        }
+    }
+
     [Theory]
     [InlineData("PowerShell", "closeSession")]
     [InlineData("PowerShell", "dispose")]

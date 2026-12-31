@@ -28,11 +28,13 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
 
     private readonly TaskCompletionSource<string> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _stop = new();
+    private readonly object _inputGate = new();
     private readonly bool _powershell = protocol == "PowerShell";
     private readonly string _marker = "FB" + Guid.NewGuid().ToString("N");
     private readonly Encoding _encoding = ShellEncoding(protocol);
     private Task _lifetime = Task.CompletedTask;
     private volatile ShellProcess? _shell;
+    private volatile IReadOnlySet<int>? _beforeCommand;
     private Stream? _input;
     private string _cwd = "";
     private int _running;
@@ -74,8 +76,12 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             throw new ArgumentException("当前 CMD 代码页无法表示这些字符，请使用 PowerShell");
         }
         if (!_powershell && bytes.Length - 2 > 8191) throw new ArgumentException("CMD 命令过长");
-        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
-            throw new InvalidOperationException("命令正在运行");
+        lock (_inputGate)
+        {
+            if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+                throw new InvalidOperationException("命令正在运行");
+            _beforeCommand = _shell?.CaptureProcessIds();
+        }
         try { await _input.WriteAsync(bytes).ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
@@ -84,15 +90,34 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         }
     }
 
-    public void Interrupt()
+    public async Task InterruptAsync()
     {
         if (_exited || _stop.IsCancellationRequested) throw new InvalidOperationException("终端已退出");
         if (!_ready.Task.IsCompletedSuccessfully) throw new InvalidOperationException("终端正在启动");
-        if (Volatile.Read(ref _running) == 0) return;
-        try { _shell?.Interrupt(); }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException)
+        ShellProcess? shell;
+        IReadOnlySet<int>? beforeCommand;
+        lock (_inputGate)
         {
-            if (!_exited) throw new IOException("无法中断正在运行的命令", ex);
+            if (Volatile.Read(ref _running) == 0) return;
+            shell = _shell;
+            beforeCommand = _beforeCommand;
+        }
+
+        // The first Ctrl+C can arrive while the shell is still spawning the
+        // command's executable. Briefly retry instead of missing that process.
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            if (_exited || _stop.IsCancellationRequested) throw new InvalidOperationException("终端已退出");
+            if (Volatile.Read(ref _running) == 0) return;
+            int stopped;
+            try { stopped = shell?.Interrupt(beforeCommand) ?? 0; }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException)
+            {
+                if (!_exited) throw new IOException("无法中断正在运行的命令", ex);
+                return;
+            }
+            if (stopped != 0) return;
+            await Task.Delay(50).ConfigureAwait(false);
         }
     }
 

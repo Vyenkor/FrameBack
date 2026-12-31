@@ -42,21 +42,26 @@ internal sealed class ShellProcess : IDisposable
 
     public void Stop() => _job.Dispose();
 
+    public IReadOnlySet<int> CaptureProcessIds() => new HashSet<int>(ProcessIds());
+
     // Redirected shells cannot receive console Ctrl+C events. Ending the
     // command's descendant processes returns control to the persistent shell.
-    public void Interrupt()
+    public int Interrupt(IReadOnlySet<int>? beforeCommand)
     {
+        var stopped = 0;
         foreach (var id in ProcessIds())
         {
-            if (id == Process.Id) continue;
+            if (id == Process.Id || beforeCommand?.Contains(id) == true) continue;
             try
             {
                 using var descendant = Process.GetProcessById(id);
                 descendant.Kill(entireProcessTree: true);
+                stopped++;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
                 or Win32Exception or NotSupportedException) { }
         }
+        return stopped;
     }
 
     private int[] ProcessIds()
