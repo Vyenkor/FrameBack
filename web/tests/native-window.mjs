@@ -45,7 +45,7 @@ try {
   await verifyCaption('home')
   await create(p, 'TCP', peer.port)
   // Dragging from a section label must not select the whole device workspace.
-  const from = await p.locator('#streamTools h2').boundingBox()
+  const from = await p.locator('#streamTools .segment').boundingBox()
   const to = await p.locator('#records .empty').boundingBox()
   await p.mouse.move(from.x+24,from.y+8)
   await p.mouse.down()
@@ -56,7 +56,7 @@ try {
   await p.keyboard.press('Control+a')
   assert.equal(await p.evaluate(()=>getSelection().toString()),'')
   await p.click('#editLink')
-  for (const selector of ['.side span','#streamTools h2','#linkCard label','#streamTools button','#head .th','.empty']) {
+  for (const selector of ['.side span','#streamTools .segment button','#linkCard label','#streamTools button','#head .th','.empty']) {
     assert.equal(await p.locator(selector).first().evaluate(el=>getComputedStyle(el).userSelect),'none',selector)
   }
   for (const selector of ['#ip','#port','#raw']) {
@@ -102,13 +102,17 @@ try {
   for (const name of ['cut','copy','paste','selectAll']) assert.ok(menu.includes(name), app.log.join(''))
   assert.ok(menu.every(item => ['undo','redo','cut','copy','paste','selectAll'].includes(item)))
   for (let i = 0; i < 2; i++) {
+    let socket
     if (i) {
+      const connected = once(peer.server, 'connection')
       await create(p, 'TCP', peer.port)
+      ;[socket] = await connected
+      await p.waitForSelector('#connect[aria-label="断开"]')
       await p.fill('#raw', '00 F1 00')
+    } else {
+      await p.waitForSelector('#connect[aria-label="断开"]')
+      socket = peer.sockets[0]
     }
-    const connected = once(peer.server, 'connection')
-    await p.click('#connect')
-    const [socket] = await connected
     const sent = once(socket, 'data')
     await p.waitForSelector('#send:not([aria-disabled])')
     await p.click('#send')

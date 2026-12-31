@@ -7,7 +7,7 @@ import { Controller, compactName, describe, linkIndicator } from './model'
 import { glyph, home, isDevice, modes, tabName, tabStatus, Workspace, type Tab, type WorkSession } from './workspace'
 import { stopSeries, seriesText, running } from './series'
 import { receiveTerminal } from './terminal'
-import { flash, focusId, hideHint, motion, moves, preference, remember } from './ui'
+import { autoConnectOnCreate, flash, focusId, hideHint, motion, moves, preference, remember } from './ui'
 import Icon from './Icon.vue'
 import ConnectionCard from './ConnectionCard.vue'
 import MessageLog from './MessageLog.vue'
@@ -50,6 +50,7 @@ const toggleName = computed(() => compact.value ? '展开侧边栏' : '折叠侧
 const sizeName = computed(() => maximized.value ? '还原' : '最大化')
 const options = ref(false)
 const ports = ref<string[]>([])
+const localIps = ref<string[]>(['127.0.0.1'])
 const menu = ref<{ target: WorkSession, x: number, y: number }>()
 const error = ref('')
 const native = window.chrome?.webview
@@ -98,10 +99,13 @@ function toggleSessions() {
   sessionsOpen.value = !sessionsOpen.value
   if (sessionsOpen.value && list) void nextTick(() => { list.scrollTop = sessionListScroll })
 }
-function sessionCreated(session: WorkSession) {
+const autoConnectId = ref('')
+function sessionCreated(session: WorkSession, autoConnect = false) {
   animateSessions.value = false
   sessionsOpen.value = true
-  open(session, 'created')
+  const shouldConnect = autoConnect && autoConnectOnCreate.value && isDevice(session)
+  autoConnectId.value = shouldConnect ? session.id : ''
+  open(session, shouldConnect ? 'header' : 'created')
 }
 function activeRailSession() {
   return sessionsHidden.value ? undefined : railTabs.value?.querySelector<HTMLButtonElement>('.session.active')
@@ -110,9 +114,16 @@ async function refresh() {
   if (controller) ports.value = await controller.call<string[]>('ports')
   return ports.value
 }
+async function refreshLocalIps() {
+  if (controller) localIps.value = await controller.call<string[]>('localIps')
+  return localIps.value
+}
 async function refreshCurrent() {
   const s = device.value
-  try { await refresh() }
+  try {
+    if (s?.protocol === 'TCP') await refreshLocalIps()
+    else await refresh()
+  }
   catch (e) { if (s && !s.closed && !s.generation) s.linkError = describe(e) }
 }
 function reveal() {
@@ -227,7 +238,7 @@ onMounted(() => {
       if (!(target instanceof HTMLElement) || target.matches('input,textarea') || target.isContentEditable) return
       e.preventDefault()
       const selection = window.getSelection()
-      const selector = '#console,#preview,#matrix,.wire code,.regCard,.bad,#grid:not(.byRound) #records,.packetHex'
+      const selector = '#console,#preview,#rawHexPreview,#matrix,.wire code,.regCard,.bad,#grid:not(.byRound) #records,.packetHex'
       const area = target.closest(selector) || selection?.anchorNode?.parentElement?.closest(selector)
       if (selection && area && !target.closest('button,select')) selection.selectAllChildren(area)
       return
@@ -264,7 +275,8 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
     </button>
     <div id="sessionTabs" ref="topTabs" role="tablist" aria-label="会话标签" @wheel="scrollTabs">
       <div class="tabGroup" v-for="tab in workspace.tabs" :key="tab.id" role="presentation" @auxclick.middle.prevent="closeTab(tab)">
-        <ConnectionCard v-if="device && controller && tab.id === device.id" :s="device" :ports="ports" :controller="controller"
+        <ConnectionCard v-if="device && controller && tab.id === device.id" :s="device" :ports="ports" :local-ips="localIps" :controller="controller"
+          :auto-connect="autoConnectId === device.id" @auto-connected="autoConnectId = ''"
           @refresh="refreshCurrent" @connecting="workspace.history.record($event)" @tab-key="headerKey($event, tab)" />
         <button v-else role="tab" :aria-selected="tab.id === current.id" :tabindex="tab.id === current.id ? 0 : -1"
           :data-link="isDevice(tab) ? linkIndicator(tab) : undefined"
@@ -279,7 +291,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
     <button id="newTab" class="icon" aria-label="新建标签页" data-tip="新建标签页" @click="open(home())"><Icon name="plus" /></button>
     <button v-if="device" id="toggleLibrary" class="icon" aria-controls="library" :aria-expanded="libraryOpen"
       :aria-label="libraryOpen ? '收起报文库' : '展开报文库'" :data-tip="libraryOpen ? '收起报文库' : '展开报文库'" @click="showLibrary(!libraryOpen)">
-      <Icon :name="libraryOpen ? 'fold' : 'unfold'" />
+      <Icon name="library" />
     </button>
     <div v-if="controller" class="windowButtons">
       <button aria-label="最小化" data-tip="最小化" @click="controller.call('minimize')">&#xE921;</button>
@@ -319,13 +331,14 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       <label>界面动效<select id="motion" v-model="motion">
         <option value="auto">跟随系统</option><option value="reduce">减少动效</option><option value="off">关闭动效</option>
       </select></label>
+      <label class="settingCheck"><input id="autoConnect" type="checkbox" v-model="autoConnectOnCreate">创建会话时自动连接</label>
     </div>
   </aside>
   <div v-if="menu" id="context" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }">
     <button id="closeSession" role="menuitem" @click="closeSession(menu.target)"><Icon name="close" />关闭会话</button>
   </div>
   <NewSession v-if="controller" ref="setup" :controller="controller" :sessions="workspace.sessions"
-    :ports="ports" :refresh="refresh" @created="sessionCreated" />
+    :ports="ports" :local-ips="localIps" :refresh="refresh" :refresh-local-ips="refreshLocalIps" @created="sessionCreated" />
   <main ref="panel" :key="current.id" :data-session="current.id">
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">

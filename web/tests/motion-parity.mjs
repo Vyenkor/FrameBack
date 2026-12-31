@@ -65,13 +65,27 @@ try {
   assert.equal(launch.hovered[1],'matrix(1, 0, 0, 1, 0, -2)')
   assert.equal(launch.released[1],'none')
   results.launch = launch
+  const initialConn = once(peer.server,'connection')
   await create(p,'TCP',peer.port)
-  await create(p,'TCP',502,'192.168.1.21')
+  await initialConn
+  await p.waitForSelector('#connect[aria-label="断开"]')
+  await p.click('#connect')
+  await p.waitForSelector('#connect[aria-label="连接"]')
+  const secondConn = once(peer.server,'connection')
+  await create(p,'TCP',peer.port)
+  await secondConn
+  await p.waitForSelector('#connect[aria-label="断开"]')
+  await p.click('#connect')
+  await p.waitForSelector('#connect[aria-label="连接"]')
+  await p.locator('.session').first().click()
   await ref.evaluate(port => {
     sessions.splice(0,sessions.length,create('TCP',0),create('TCP',1))
     sessions[0].ip='127.0.0.1'; sessions[0].port=String(port)
     for (const item of sessions) change(item)
+    change(sessions[0])
   },peer.port)
+  await p.locator('.session').last().click()
+  await ref.evaluate(() => change(sessions[1]))
   await Promise.all([p,ref].map(page=>page.emulateMedia({reducedMotion:'no-preference'})))
   const [actual,reference]=await Promise.all([p,ref].map(view=>button(view)))
   assert.deepEqual(actual,reference)
@@ -87,8 +101,6 @@ try {
     assert.deepEqual(values[0],values[1])
     results['mode'+i]=values[0]
   }
-  await pair('fold','#request .foldBtn','#request .foldBtn svg','transform',140)
-  await pair('unfold','#request .foldBtn','#request .foldBtn svg','transform',140)
   await pair('collapse','#toggleRail','body','grid-template-columns',200)
   await pair('settings','#options','#settings','surfaceIn',160)
   for (const page of [p,ref]) await page.keyboard.press('Escape')
@@ -101,8 +113,6 @@ try {
   await both(view=>view.click('#frames'))
   await pair('filter','[data-filter="2"]','#filterBox','surfaceIn',160)
   await both(view => view.keyboard.press('Escape'))
-  await pair('convert','#convert','#tool','surfaceIn',160)
-  await both(view=>view.click('#dismiss'))
   await pair('timer','#timer','#tool','surfaceIn',160)
   await both(view=>view.click('#dismiss'))
   await both(view=>view.click('[data-mode="2"]'))

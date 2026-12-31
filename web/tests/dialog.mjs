@@ -10,7 +10,9 @@ try {
     const app = await desktop(1024,720,scale)
     const p = app.page
     try {
+      const baseSockets = peer.sockets.length
       await create(p, 'TCP', peer.port)
+      await p.waitForSelector('#connect[aria-label="断开"]')
       await p.fill('#raw','00 03 0A')
       const count = () => p.locator('.session').count()
       const totals = { scale, escape:0, cancel:0, submit:0 }
@@ -32,6 +34,7 @@ try {
         } else {
           await p.locator('#new-port').press('Enter')
           await p.waitForFunction(() => document.querySelectorAll('.session').length === 2)
+          await p.waitForSelector('#connect[aria-label="断开"]')
           assert.equal(await p.inputValue('#raw'),'')
           await p.keyboard.press('Control+w')
           await p.waitForFunction(() => document.querySelectorAll('.tabGroup').length === 1)
@@ -47,7 +50,7 @@ try {
         assert.equal(await count(), 1)
         assert.equal(await p.inputValue('#raw'),'00 03 0A')
         assert.equal(await p.locator('#records .row').count(), 0)
-        assert.equal(peer.sockets.length,0)
+        assert.equal(peer.sockets.length, baseSockets + 1 + totals.submit)
       }
       runs.push(totals)
       console.log('Dialog sessions passed',totals)

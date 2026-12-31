@@ -47,6 +47,8 @@ it('applies only the active table column filters during switching and byte compa
   appendEvent(s,{...base,type:'tx',hex:request})
   appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply})
   const filters=getMessageTableState(s)
+  expect(filters.raw).toBe(true)
+  filters.raw=false
   filters.filters[1]='RX'
   filters.outcome='正常'
   const visible=()=>s.rows.filter(row=>matchesRound(filters,s.rounds[0],row)).map(row=>row.type)

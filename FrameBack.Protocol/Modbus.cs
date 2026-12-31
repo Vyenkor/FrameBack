@@ -20,6 +20,30 @@ public static class Modbus
         return crc;
     }
 
+    public static ushort Crc16Ccitt(ReadOnlySpan<byte> data)
+    {
+        ushort crc = 0xFFFF;
+        foreach (var value in data)
+        {
+            crc ^= (ushort)(value << 8);
+            for (var bit = 0; bit < 8; bit++)
+                crc = (crc & 0x8000) != 0 ? (ushort)((crc << 1) ^ 0x1021) : (ushort)(crc << 1);
+        }
+        return crc;
+    }
+
+    public static uint Crc32(ReadOnlySpan<byte> data)
+    {
+        uint crc = 0xFFFFFFFF;
+        foreach (var value in data)
+        {
+            crc ^= value;
+            for (var bit = 0; bit < 8; bit++)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+        }
+        return ~crc;
+    }
+
     public static Preview Raw(string text)
     {
         if (!TryParseHex(text, out var bytes, out var error))
@@ -27,25 +51,68 @@ public static class Modbus
         return Valid(bytes, null);
     }
 
-    public static Preview Crc(string text)
+    public static Preview Crc(string text) => Checksum("crc", text);
+
+    public static Preview Checksum(string kind, string text)
     {
         var raw = Raw(text);
         if (raw.Error is not null)
             return raw;
 
         var bytes = Convert.FromHexString(raw.Hex.Replace(" ", "", StringComparison.Ordinal));
-        if (bytes.Length > 2)
+        if (kind is "crc" or "modbus16")
         {
-            var calculated = Crc16(bytes.AsSpan(0, bytes.Length - 2));
-            if (bytes[^2] == (byte)calculated && bytes[^1] == (byte)(calculated >> 8))
-                return raw;
+            if (bytes.Length > 2)
+            {
+                var calculated = Crc16(bytes.AsSpan(0, bytes.Length - 2));
+                if (bytes[^2] == (byte)calculated && bytes[^1] == (byte)(calculated >> 8))
+                    return raw;
+            }
+            var crc = Crc16(bytes);
+            return Append(bytes, [(byte)crc, (byte)(crc >> 8)]);
         }
+        if (kind == "ccitt16")
+        {
+            var crc = Crc16Ccitt(bytes);
+            return Append(bytes, [(byte)(crc >> 8), (byte)crc]);
+        }
+        if (kind == "crc32")
+        {
+            var crc = Crc32(bytes);
+            return Append(bytes, [(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
+        }
+        if (kind == "0-add8")
+        {
+            var sum = 0;
+            foreach (var b in bytes) sum += b;
+            return Append(bytes, [(byte)(0 - sum)]);
+        }
+        if (kind == "add8")
+        {
+            var sum = 0;
+            foreach (var b in bytes) sum += b;
+            return Append(bytes, [(byte)sum]);
+        }
+        if (kind == "xor8")
+        {
+            byte xor = 0;
+            foreach (var b in bytes) xor ^= b;
+            return Append(bytes, [xor]);
+        }
+        if (kind == "add16")
+        {
+            var sum = 0;
+            foreach (var b in bytes) sum += b;
+            return Append(bytes, [(byte)(sum >> 8), (byte)sum]);
+        }
+        throw new ArgumentException("请检查校验算法");
+    }
 
-        var crc = Crc16(bytes);
-        var completed = new byte[bytes.Length + 2];
+    private static Preview Append(byte[] bytes, ReadOnlySpan<byte> tail)
+    {
+        var completed = new byte[bytes.Length + tail.Length];
         bytes.CopyTo(completed, 0);
-        completed[^2] = (byte)crc;
-        completed[^1] = (byte)(crc >> 8);
+        tail.CopyTo(completed.AsSpan(bytes.Length));
         return Valid(completed, null);
     }
 

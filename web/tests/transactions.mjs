@@ -9,9 +9,8 @@ const p=host.page
 p.setDefaultTimeout(6500)
 const a=await listen(), b=await listen()
 try {
-  await create(p,'TCP',a.port)
   const opened=once(a.server,'connection')
-  await p.click('#connect')
+  await create(p,'TCP',a.port)
   const [first]=await opened
   await p.waitForSelector('#editLink[data-link=online]')
   await p.fill('#raw','00 01')
@@ -78,6 +77,8 @@ try {
     await p.waitForSelector('.lastState[title=正常]')
   }
   await read(1)
+  assert.equal(await p.getAttribute('#frames','aria-pressed'),'true')
+  await p.click('#transactions')
   assert.equal(await p.locator('#streamTools select').count(),0)
   const resultHeader = p.locator('#head #resultFilter')
   await resultHeader.selectOption('异常')

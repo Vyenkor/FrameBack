@@ -8,8 +8,8 @@ import { focusId, hideHint } from './ui'
 import Icon from './Icon.vue'
 import ConnectionFields from './ConnectionFields.vue'
 
-const props = defineProps<{ sessions: WorkSession[], ports: string[], controller: Controller, refresh: () => Promise<string[]> }>()
-const emit = defineEmits<{ created: [session: WorkSession] }>()
+const props = defineProps<{ sessions: WorkSession[], ports: string[], localIps: string[], controller: Controller, refresh: () => Promise<string[]>, refreshLocalIps: () => Promise<string[]> }>()
+const emit = defineEmits<{ created: [session: WorkSession, autoConnect: boolean] }>()
 const dialog = ref<HTMLDialogElement>()
 const selected = ref<Mode>()
 const draft = ref(parameters())
@@ -51,6 +51,7 @@ async function select(mode: Mode) {
   selected.value = mode
   clear()
   if (mode === 'RTU') await refresh()
+  else if (mode === 'TCP') void props.refreshLocalIps().catch(() => {})
   if (!isProtocol(mode) && !defaultDirectory) {
     try {
       defaultDirectory = await props.controller.call<string>('defaultDir')
@@ -78,6 +79,10 @@ async function browse() {
   finally { browsing.value = false }
 }
 async function refresh() {
+  if (selected.value === 'TCP') {
+    await props.refreshLocalIps().catch(() => {})
+    return
+  }
   const model: Connection = draft.value
   enumerating.value++
   try {
@@ -116,7 +121,7 @@ async function create() {
       session = newTerminal(id, protocol, path, nextNumber(protocol))
     }
     dialog.value?.close()
-    emit('created', session)
+    emit('created', session, isProtocol(protocol))
   } catch (e) {
     error.value = describe(e)
     if (!isProtocol(protocol)) { invalidDirectory.value = true; focusId('new-cwd') }
@@ -137,12 +142,12 @@ async function restore(saved: SavedSession) {
       const path = await props.controller.call<string>('create', id, { protocol, text: saved.cwd })
       const session = newTerminal(id, saved.mode, path, nextNumber(protocol))
       if (!props.sessions.some(s => 'title' in s && s.title === saved.title)) session.title = saved.title
-      emit('created', session)
+      emit('created', session, false)
     } else {
       if (saved.mode === 'RTU') await props.refresh()
       const {mode, opened, ...fields} = saved
       await props.controller.call('create', id, { protocol })
-      emit('created', newSession(id,mode,{ ...parameters(),...fields }))
+      emit('created', newSession(id,mode,{ ...parameters(),...fields }), true)
     }
   } catch (e) {
     creating.value = false
@@ -170,7 +175,7 @@ defineExpose({ show, restore })
         </button>
       </div>
       <ConnectionFields v-if="selected && isProtocol(selected)" id="setupFields" prefix="new-" :protocol="selected" :model="draft"
-        :ports="ports" :locked="creating" :invalid="issue?.key" @change="clear" @refresh="refresh" />
+        :ports="ports" :local-ips="localIps" :locked="creating" :invalid="issue?.key" @change="clear" @refresh="refresh" />
       <div v-else-if="selected" class="fields" id="setupFields">
         <div id="workPath">
           <label for="new-cwd">工作目录</label>

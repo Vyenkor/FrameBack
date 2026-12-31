@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { LinkEvent } from './bridge'
-import { parseHex } from './conversion'
+import { bytesToHex, decodeFormat, formatHexAs, nextFormat } from './conversion'
 import type { Session } from './model'
+import { hideHint } from './ui'
 import { getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
 import Icon from './Icon.vue'
@@ -191,7 +192,13 @@ function copySelection(event: ClipboardEvent) {
 
 const gridWidth=ref(0)
 const actualWidths=computed(()=>raw.value?resolveColumnWidths():roundLayout(gridWidth.value))
-const headers=computed(()=>raw.value?['时间','方向','十六进制原文']:['#','时间','功能','参数','结果','耗时',''])
+const dataHeader=computed(()=>state.format==='HEX'?'十六进制原文':state.format+' 原文')
+const headers=computed(()=>raw.value?['时间','方向',dataHeader.value]:['#','时间','功能','参数','结果','耗时',''])
+function cycleLogFormat() {
+  hideHint()
+  state.format = nextFormat(state.format)
+  closeFilter()
+}
 function refreshWidths() {
   const el=grid.value
   if(!el)return
@@ -240,7 +247,7 @@ async function openFilter(event: MouseEvent, index: number) {
     return
   }
   filterOpen.value = index
-  filterValue.value = state.filters[index] ?? ''
+  filterValue.value = index === 2 && state.filters[2] ? formatHexAs(state.filters[2], state.format) : state.filters[index] ?? ''
   filterError.value = ''
   const button = event.currentTarget as HTMLElement
   await nextTick()
@@ -268,11 +275,11 @@ function closeFilter(restoreFocus = false) {
 function applyFilter() {
   const index = filterOpen.value
   if (index === null) return
-  let value = filterValue.value.trim()
+  let value = index === 2 && state.format === 'ASCII' ? filterValue.value : filterValue.value.trim()
   if (index === 2 && value) {
-    try { value = parseHex(value) }
+    try { value = bytesToHex(decodeFormat(state.format, value)) }
     catch (error) {
-      filterError.value = error instanceof Error ? error.message : '请输入有效的 HEX 报文'
+      filterError.value = error instanceof Error ? error.message : '请输入有效的报文'
       return
     }
   }
@@ -350,7 +357,6 @@ watch(() => s.rows.length, (count, previous) => {
 watch(() => s.height, () => {
   if (s.follow && !isSelectedText()) jump()
 }, { flush: 'post' })
-watch(s.folded, () => closeFilter())
 onMounted(() => {
   const el = grid.value!
   if (s.follow) jump()
@@ -383,10 +389,12 @@ onBeforeUnmount(() => {
     <span v-if="s.resultNote" class="connectionStatus" id="resultNote" role="status">{{ s.resultNote }}</span>
     <div id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</div>
     <div id="streamTools">
-      <h2><Icon name="log"/>报文<i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i></h2>
-      <div class="segment"><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button></div>
+      <div class="segment"><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button></div>
+      <i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i>
       <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
       <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters()">清除筛选</button>
+      <button id="logFormat" class="lite" :aria-label="'报文显示格式：' + state.format + '，切换为 ' + nextFormat(state.format)"
+        :data-tip="'切换为 ' + nextFormat(state.format)" @click="cycleLogFormat"><Icon name="swap"/>{{ state.format }}</button>
       <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
       <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
       <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
@@ -419,11 +427,11 @@ onBeforeUnmount(() => {
       <div id="records" ref="records" tabindex="0" aria-label="报文记录" @contextmenu="showSaveMenu">
         <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
         <template v-else-if="!raw">
-          <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" @reuse="emit('reuse',$event)"/>
+          <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :format="state.format" @reuse="emit('reuse',$event)"/>
         </template>
         <template v-else>
         <div v-for="(block, i) in blocks" :key="i" class="recordBlock"
-          v-memo="[block, state.comparing, state.picked[0], state.picked[1]]"
+          v-memo="[block, state.comparing, state.picked[0], state.picked[1], state.format]"
           :style="{ '--rows': block.length }">
           <!-- Captured bytes are immutable. Only comparison mode and A/B selection can alter an existing row. -->
           <div v-for="{ row, index } in block" :key="index"
@@ -436,7 +444,7 @@ onBeforeUnmount(() => {
               <Icon :name="row.type === 'tx' ? 'TX' : 'RX'" />{{ row.type === 'tx' ? '发送' : '接收' }}
             </span>
             <span v-else class="direction">{{ row.type === 'timeout' ? '超时' : '发送失败' }}</span>
-            <div class="bytes"><WireBytes :hex="row.hex" :tcp="s.protocol==='TCP'"/><div v-if="row.note" class="bad">{{ row.note }}</div></div>
+            <div class="bytes"><small v-if="row.peer" class="peerTag">{{ row.peer }}</small><WireBytes :hex="row.hex" :tcp="s.protocol==='TCP'" :format="state.format"/><div v-if="row.note" class="bad">{{ row.note }}</div></div>
             <button v-if="state.comparing && row.hex" class="icon" :data-pick="index" :aria-pressed="state.picked.includes(index)"
               :aria-label="`选择第 ${index + 1} 条报文`" @click.stop="togglePick(index)">
               <span v-if="!state.picked.includes(index)">○</span><span v-else class="tag info">{{ state.picked.indexOf(index) ? 'B' : 'A' }}</span>
@@ -462,12 +470,12 @@ onBeforeUnmount(() => {
     </div>
     <form v-if="filterOpen !== null" id="filterBox" :style="{ left: `${filterPosition.left}px`, top: `${filterPosition.top}px` }"
       @submit.prevent="applyFilter">
-      <label>{{ ['时间', '方向', '十六进制原文'][filterOpen] }}
+      <label>{{ ['时间', '方向', dataHeader][filterOpen] }}
         <select v-if="filterOpen === 1" id="query" v-model="filterValue" aria-label="方向">
           <option value="">全部</option><option value="TX">发送</option><option value="RX">接收</option>
           <option value="超时">超时</option><option value="发送失败">发送失败</option>
         </select>
-        <input v-else id="query" v-model="filterValue" :placeholder="filterOpen === 0 ? '例如 14:32' : '例如 03 00'" autocomplete="off">
+        <input v-else id="query" v-model="filterValue" :placeholder="filterOpen === 0 ? '例如 14:32' : state.format === 'HEX' ? '例如 03 00' : state.format === 'ASCII' ? '例如 AT' : state.format === '二进制' ? '例如 00000011' : '例如 3 0'" autocomplete="off">
       </label>
       <div class="bad" id="filterError" role="alert">{{ filterError }}</div>
       <div class="actions"><button type="button" id="resetFilter" @click="resetFilter">重置</button><button class="primary">应用</button></div>

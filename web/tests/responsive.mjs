@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { create, desktop, evidence, settle } from './support.mjs'
+import { create, desktop, evidence, listen, settle } from './support.mjs'
 
+const peer = await listen()
 const results = []
 // Minimum size, both sides of the compact breakpoint, and the two narrower
 // desktop gutters. The data grid has its own deliberate horizontal scroll.
@@ -33,7 +34,8 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
   }
   try {
     await measure('start')
-    await create(p)
+    await create(p,'TCP',peer.port)
+    await p.waitForSelector('#connect[aria-label="断开"]')
     await measure('raw')
     await p.click('#editLink')
     await measure('connection')
@@ -45,6 +47,7 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
     await p.click('#linkCard .lite')
     assert.ok(await p.isHidden('#linkCard'))
     if (w === 641) {
+      await p.click('#transactions')
       const offset = await p.locator('#grid').evaluate(el => {
         el.scrollLeft = el.scrollWidth
         const end = el.scrollLeft
@@ -52,11 +55,12 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
         return end
       })
       assert.ok(offset > 0,'Narrow windows can still reach the last column')
+      await p.click('#frames')
     }
     const bounds = selector => p.locator(selector).boundingBox()
     const tools = await bounds('#streamTools')
     assert.equal(tools.height,52)
-    for (const q of ['#streamTools h2','#transactions','#findPacket','#compare','#exportLog','#clearLog']) {
+    for (const q of ['#frames','#transactions','#findPacket','#logFormat','#compare','#exportLog','#clearLog']) {
       const el = await bounds(q)
       assert.equal(el.y + el.height/2,tools.y + tools.height/2,q)
     }
@@ -105,5 +109,6 @@ for (const [w,h] of [[640,480],[641,480],[830,600],[1100,720],[1104,720]]) {
     assert.equal(await p.inputValue('#raw'),'00 AA 04')
   } finally { await host.close() }
 }
+peer.close()
 await fs.writeFile(path.join(evidence,'responsive.json'),JSON.stringify(results,null,2))
 console.log('Desktop minimum and breakpoints passed:',results.length)

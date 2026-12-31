@@ -1,4 +1,6 @@
 using System.IO.Ports;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
@@ -44,10 +46,14 @@ public class TransportTests
         Assert.Equal(Parity.Even, port.Parity);
         Assert.Equal(StopBits.One, port.StopBits);
         Assert.Equal(0, port.ParityReplace);
-        using var other = (Serial with { Parity = "奇", Stop = 2, Bits = 7 }).CreatePort();
+        Assert.False(port.DtrEnable);
+        Assert.False(port.RtsEnable);
+        using var other = (Serial with { Parity = "奇", Stop = 2, Bits = 7, Dtr = true, Rts = true }).CreatePort();
         Assert.Equal(Parity.Odd, other.Parity);
         Assert.Equal(StopBits.Two, other.StopBits);
         Assert.Equal(7, other.DataBits);
+        Assert.True(other.DtrEnable);
+        Assert.True(other.RtsEnable);
         Assert.Equal("COM3 被占用，请关闭占用程序后重新打开串口",
             SerialWire.OpenError("COM3", new UnauthorizedAccessException()).Message);
     }
@@ -70,8 +76,10 @@ public class TransportTests
     private sealed class ControlledWire(params int[] writes) : IWire
     {
         public readonly List<byte[]> Attempts = [];
+        public readonly List<(bool Dtr, bool Rts)> Signals = [];
         public readonly Channel<byte[]> Inbound = Channel.CreateUnbounded<byte[]>();
         public bool IsDisposed;
+        public void SetSignals(bool dtr, bool rts) => Signals.Add((dtr, rts));
         public async ValueTask<int> ReadAsync(byte[] buffer, CancellationToken token)
         {
             var bytes = await Inbound.Reader.ReadAsync(token);
@@ -106,6 +114,21 @@ public class TransportTests
         Assert.Contains("已发送 2 字节", events[1].Note);
         Assert.Equal(2, wire.Attempts.Count);
         Assert.Equal(new byte[] { 2, 3 }, wire.Attempts[1]);
+    }
+
+    [Fact]
+    public async Task UpdatesSerialSignalsOnlyOnOpenRtuLinks()
+    {
+        var rtuWire = new ControlledWire(1);
+        await using (var rtu = new Link(rtuWire, false, _ => { }, 300))
+        {
+            await rtu.SetSignalsAsync(true, false, default);
+            await rtu.SetSignalsAsync(false, true, default);
+            Assert.Equal([(true, false), (false, true)], rtuWire.Signals);
+        }
+        var tcpWire = new ControlledWire(1);
+        await using var tcp = new Link(tcpWire, true, _ => { }, 300);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => tcp.SetSignalsAsync(true, true, default));
     }
 
     [Fact]
@@ -278,5 +301,95 @@ public class TransportTests
         tracker.Timeout();
         tracker.Begin([0, 0xAB], 12);
         Assert.Equal(("", "无法确认回复对应的请求，请重新连接"), tracker.Receive([0xFC], 13));
+    }
+
+    private static int FreeLoopbackPort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    [Fact]
+    public async Task TcpClientBindsOptionalLocalEndpointAndReportsBothEnds()
+    {
+        using var server = new TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var remotePort = ((IPEndPoint)server.LocalEndpoint).Port;
+        var localPort = FreeLoopbackPort();
+        var accept = server.AcceptSocketAsync();
+
+        var endpoint = new Endpoint("TCP", "127.0.0.1", remotePort, "", 9600, 8, "无", 1,
+            Role: "client", LocalIp: "127.0.0.1", LocalPort: localPort);
+        await using var link = await Link.OpenAsync(endpoint, _ => { }, default);
+        using var accepted = await accept.WaitAsync(TimeSpan.FromSeconds(3));
+        var info = link.GetInfo();
+        Assert.Equal($"127.0.0.1:{localPort}", info.Local);
+        Assert.Equal($"127.0.0.1:{remotePort}", info.Remote);
+        Assert.Equal(info.Local, accepted.RemoteEndPoint?.ToString());
+        Assert.Contains("127.0.0.1", Link.GetLocalAddresses());
+    }
+
+    [Fact]
+    public async Task TcpServerListensAcceptsMultipleClientsRoutesAndBroadcastsRealBytes()
+    {
+        var listenPort = FreeLoopbackPort();
+        var events = Channel.CreateUnbounded<LinkEvent>();
+        var endpoint = new Endpoint("TCP", "", 0, "", 9600, 8, "无", 1,
+            Role: "server", LocalIp: "127.0.0.1", LocalPort: listenPort);
+        await using var server = await Link.OpenAsync(endpoint, e => events.Writer.TryWrite(e), default);
+        Assert.True(server.IsServer);
+        Assert.Equal($"127.0.0.1:{listenPort}", server.GetInfo().Local);
+
+        async Task<LinkEvent> Next(string type)
+        {
+            while (true)
+            {
+                var ev = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+                if (ev.Type == type) return ev;
+            }
+        }
+
+        using var c1 = new TcpClient();
+        await c1.ConnectAsync(IPAddress.Loopback, listenPort);
+        var peers1 = await Next("peers");
+        Assert.Single(peers1.Peers!);
+
+        using var c2 = new TcpClient();
+        await c2.ConnectAsync(IPAddress.Loopback, listenPort);
+        var peers2 = await Next("peers");
+        Assert.Equal(2, peers2.Peers!.Length);
+
+        var p1 = peers2.Peers[0];
+        var p2 = peers2.Peers[1];
+        await c1.GetStream().WriteAsync(new byte[] { 0x41, 0x54 });
+        var rx = await Next("rx");
+        Assert.Equal("41 54", rx.Hex);
+        Assert.Equal(p1.Address, rx.Peer);
+
+        // Send only to c1.
+        await server.SendAsync([0x4F, 0x4B], false, default, false, p1.Id);
+        var buf1 = new byte[16];
+        var n1 = await c1.GetStream().ReadAsync(buf1).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(new byte[] { 0x4F, 0x4B }, buf1[..n1]);
+        Assert.False(c2.GetStream().DataAvailable);
+
+        // Broadcast to all connected clients.
+        await server.SendAsync([0xAA, 0x55], false, default, false, "all");
+        var n1b = await c1.GetStream().ReadAsync(buf1).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        var buf2 = new byte[16];
+        var n2 = await c2.GetStream().ReadAsync(buf2).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(new byte[] { 0xAA, 0x55 }, buf1[..n1b]);
+        Assert.Equal(new byte[] { 0xAA, 0x55 }, buf2[..n2]);
+
+        // Closing c1 removes it from peer list while keeping c2 and the listener alive.
+        c1.Dispose();
+        var peersAfter = await Next("peers");
+        Assert.Single(peersAfter.Peers!);
+        Assert.Equal(p2.Id, peersAfter.Peers![0].Id);
+        await c2.GetStream().WriteAsync(new byte[] { 0x01, 0x02 });
+        var rx2 = await Next("rx");
+        Assert.Equal("01 02", rx2.Hex);
+        Assert.Equal(p2.Address, rx2.Peer);
     }
 }

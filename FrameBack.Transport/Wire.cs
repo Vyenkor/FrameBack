@@ -1,20 +1,48 @@
 using System.IO.Ports;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
 namespace FrameBack.Transport;
 
 public sealed record Endpoint(string Protocol, string Ip, int Port, string Serial,
-    int Speed, int Bits, string Parity, int Stop)
+    int Speed, int Bits, string Parity, int Stop, bool Dtr = false, bool Rts = false,
+    string Role = "client", string LocalIp = "", int LocalPort = 0)
 {
+    public bool IsTcpServer => Protocol == "TCP" && string.Equals(Role, "server", StringComparison.OrdinalIgnoreCase);
+
+    internal static IPAddress ParseIpv4(string? ip, string error)
+    {
+        if (ip is null || ip.Split('.').Length != 4 ||
+            !IPAddress.TryParse(ip, out var parsed) || parsed.ToString() != ip ||
+            parsed.AddressFamily != AddressFamily.InterNetwork)
+            throw new ArgumentException(error);
+        return parsed;
+    }
+
     internal IPEndPoint TcpAddress()
     {
-        if (Ip is null || Ip.Split('.').Length != 4 ||
-            !IPAddress.TryParse(Ip, out var ip) || ip.ToString() != Ip ||
-            ip.AddressFamily != AddressFamily.InterNetwork)
-            throw new ArgumentException("请输入有效的 IPv4 地址");
-        if (Port is < 1 or > 65535) throw new ArgumentException("端口范围为 1 至 65535");
+        var ip = ParseIpv4(Ip, "请输入有效的远端 IPv4 地址");
+        if (Port is < 1 or > 65535) throw new ArgumentException("远端端口范围为 1 至 65535");
         return new(ip, Port);
+    }
+
+    internal IPEndPoint? LocalTcpAddress()
+    {
+        if (Role is not ("client" or "server"))
+            throw new ArgumentException("请选择 TCP 客户端或服务端");
+        if (IsTcpServer)
+        {
+            var ip = string.IsNullOrWhiteSpace(LocalIp) ? IPAddress.Any
+                : ParseIpv4(LocalIp, "请输入有效的本地 IPv4 地址");
+            if (LocalPort is < 1 or > 65535) throw new ArgumentException("本地端口范围为 1 至 65535");
+            return new(ip, LocalPort);
+        }
+        if (LocalPort is < 0 or > 65535) throw new ArgumentException("本地端口范围为 1 至 65535");
+        if (string.IsNullOrWhiteSpace(LocalIp) && LocalPort == 0) return null;
+        var bindIp = string.IsNullOrWhiteSpace(LocalIp) ? IPAddress.Any
+            : ParseIpv4(LocalIp, "请输入有效的本地 IPv4 地址");
+        return new(bindIp, LocalPort);
     }
 
     internal SerialPort CreatePort()
@@ -36,27 +64,62 @@ public sealed record Endpoint(string Protocol, string Ip, int Port, string Seria
         {
             ReadTimeout = 200,
             WriteTimeout = 5000,
-            ParityReplace = 0
+            ParityReplace = 0,
+            DtrEnable = Dtr,
+            RtsEnable = Rts,
         };
     }
 }
 
 internal interface IWire : IDisposable
 {
+    string LocalAddress => "";
+    string RemoteAddress => "";
     ValueTask<int> ReadAsync(byte[] buffer, CancellationToken token);
     ValueTask<int> WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken token);
+    void SetSignals(bool dtr, bool rts) => throw new InvalidOperationException("当前连接不支持设置 DTR/RTS");
 }
 
 internal sealed class TcpWire(Socket socket) : IWire
 {
+    public string LocalAddress => socket.LocalEndPoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "";
+    public string RemoteAddress => socket.RemoteEndPoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "";
+
+    public static string[] GetLocalAddresses()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var uni in nic.GetIPProperties().UnicastAddresses)
+                {
+                    if (uni.Address.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        var text = uni.Address.ToString();
+                        if (!list.Contains(text)) list.Add(text);
+                    }
+                }
+            }
+        }
+        catch { /* Fallback to loopback only if network enumeration fails. */ }
+        list.Sort(StringComparer.Ordinal);
+        if (!list.Contains("127.0.0.1")) list.Add("127.0.0.1");
+        return list.ToArray();
+    }
+
     public static async Task<TcpWire> ConnectAsync(Endpoint endpoint, CancellationToken token)
     {
         var target = endpoint.TcpAddress();
+        var local = endpoint.LocalTcpAddress();
         var socket = new Socket(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
+            if (local is not null) socket.Bind(local);
             await socket.ConnectAsync(target, deadline.Token).ConfigureAwait(false);
             return new(socket);
         }
@@ -66,9 +129,35 @@ internal sealed class TcpWire(Socket socket) : IWire
             var reason = ex switch
             {
                 OperationCanceledException when token.IsCancellationRequested => "已取消连接",
-                OperationCanceledException or SocketException { SocketErrorCode: SocketError.TimedOut } => "连接超时，请检查设备 IP 和端口",
+                OperationCanceledException or SocketException { SocketErrorCode: SocketError.TimedOut } => "连接超时，请检查远端 IP 和端口",
                 SocketException { SocketErrorCode: SocketError.ConnectionRefused } => "设备拒绝连接，请检查端口",
-                _ => "连接失败，请检查网络、设备 IP 和端口"
+                SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => "本地端口已被占用，请更换本地端口",
+                SocketException { SocketErrorCode: SocketError.AddressNotAvailable } => "本机不存在该本地 IP 地址",
+                SocketException { SocketErrorCode: SocketError.AccessDenied } => "没有权限绑定该本地端口",
+                _ => "连接失败，请检查网络、远端 IP 和端口"
+            };
+            throw new IOException(reason, ex);
+        }
+    }
+
+    public static TcpListener StartListener(Endpoint endpoint)
+    {
+        var local = endpoint.LocalTcpAddress()!;
+        var listener = new TcpListener(local);
+        try
+        {
+            listener.Start();
+            return listener;
+        }
+        catch (Exception ex)
+        {
+            try { listener.Stop(); } catch { }
+            var reason = ex switch
+            {
+                SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => "本地端口已被占用，请更换本地端口",
+                SocketException { SocketErrorCode: SocketError.AddressNotAvailable } => "本机不存在该本地 IP 地址",
+                SocketException { SocketErrorCode: SocketError.AccessDenied } => "没有权限监听该本地端口",
+                _ => "启动本地监听失败，请检查本地 IP 和端口"
             };
             throw new IOException(reason, ex);
         }
@@ -85,6 +174,8 @@ internal sealed class TcpWire(Socket socket) : IWire
 
 internal sealed class SerialWire(SerialPort port) : IWire
 {
+    public string LocalAddress => port.PortName;
+
     public static async Task<SerialWire> OpenAsync(Endpoint endpoint, CancellationToken token)
     {
         var serial = endpoint.CreatePort();
@@ -114,6 +205,12 @@ internal sealed class SerialWire(SerialPort port) : IWire
         ArgumentException => $"请检查 {name} 的串口参数",
         _ => $"无法打开 {name}，请检查串口连接和驱动"
     }, ex);
+
+    public void SetSignals(bool dtr, bool rts)
+    {
+        port.DtrEnable = dtr;
+        port.RtsEnable = rts;
+    }
 
     // Bounded synchronous reads also work with Windows drivers that ignore async cancellation.
     public ValueTask<int> ReadAsync(byte[] buffer, CancellationToken token)

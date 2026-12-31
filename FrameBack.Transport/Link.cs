@@ -1,16 +1,28 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Ports;
+using System.Net;
 using System.Net.Sockets;
+using System.Text.Json.Serialization;
 
 namespace FrameBack.Transport;
 
-public sealed record LinkEvent(string Type, string Time, string Hex = "", string Note = "", string Status = "", string? MatchedHex = null, long? ElapsedMs = null);
+public sealed record PeerInfo(string Id, string Address);
+public sealed record LinkInfo(string Local, string Remote, PeerInfo[] Peers);
+
+public sealed record LinkEvent(
+    string Type, string Time, string Hex = "", string Note = "", string Status = "",
+    string? MatchedHex = null, long? ElapsedMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Peer = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeerInfo[]? Peers = null);
 
 public sealed class Link : IAsyncDisposable
 {
-    private readonly IWire wire;
+    private readonly IWire? wire;
+    private readonly TcpListener? listener;
     private readonly bool tcp;
+    private readonly bool server;
+    private readonly string listenerAddress = "";
     private readonly Action<LinkEvent> publish;
     private readonly TimeSpan replyTimeout;
     private readonly ReplyTracker replies;
@@ -18,19 +30,50 @@ public sealed class Link : IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly Task reading;
     private readonly Lazy<Task> disposal;
+    private readonly object peersGate = new();
+    private readonly List<ServerPeer> peers = [];
+    private int peerSeq;
     private CancellationTokenSource? waiting;
     private long writtenAt;
     private bool writeRequest;
     private int busy;
 
+    private sealed class ServerPeer(string id, string address, Socket socket)
+    {
+        public string Id { get; } = id;
+        public string Address { get; } = address;
+        public Socket Socket { get; } = socket;
+        public Task? Reader { get; set; }
+    }
+
     public static string[] GetPorts() => SerialPort.GetPortNames()
         .OrderBy(s => s.Length).ThenBy(s => s, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public static string[] GetLocalAddresses() => TcpWire.GetLocalAddresses();
+
+    public bool IsServer => server;
+
+    public LinkInfo GetInfo()
+    {
+        if (server) return new(listenerAddress, "", SnapshotPeers());
+        return new(wire?.LocalAddress ?? "", wire?.RemoteAddress ?? "", []);
+    }
 
     public static async Task<Link> OpenAsync(Endpoint endpoint, Action<LinkEvent> publish,
         CancellationToken cancellationToken, int replyTimeoutMs = 3000)
     {
         ArgumentNullException.ThrowIfNull(publish);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(replyTimeoutMs);
+        if (endpoint.IsTcpServer)
+        {
+            var listener = TcpWire.StartListener(endpoint);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                try { listener.Stop(); } catch { }
+                throw new OperationCanceledException("已取消监听", cancellationToken);
+            }
+            return new Link(listener, publish, replyTimeoutMs);
+        }
         IWire wire = endpoint.Protocol switch
         {
             "TCP" => await TcpWire.ConnectAsync(endpoint, cancellationToken).ConfigureAwait(false),
@@ -56,25 +99,64 @@ public sealed class Link : IAsyncDisposable
         reading = Task.Run(ReadLoopAsync);
     }
 
+    private Link(TcpListener listener, Action<LinkEvent> publish, int replyTimeoutMs)
+    {
+        this.listener = listener;
+        tcp = true;
+        server = true;
+        listenerAddress = listener.LocalEndpoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "";
+        this.publish = publish;
+        replyTimeout = TimeSpan.FromMilliseconds(replyTimeoutMs);
+        replies = new(true);
+        disposal = new(CloseAsync);
+        reading = Task.Run(AcceptLoopAsync);
+    }
+
+    private PeerInfo[] SnapshotPeers()
+    {
+        lock (peersGate) return peers.Select(p => new PeerInfo(p.Id, p.Address)).ToArray();
+    }
+
     private static bool NetworkError(Exception ex) =>
-        ex is IOException or SocketException or InvalidOperationException
+        ex is IOException or SocketException or InvalidOperationException or ObjectDisposedException
             or OperationCanceledException or TimeoutException or UnauthorizedAccessException;
 
     // Serialize callbacks with state transitions, including immediate replies to short writes.
-    private void Emit(string type, ReadOnlySpan<byte> bytes = default, string note = "", string status = "", long? received = null)
+    private void Emit(string type, ReadOnlySpan<byte> bytes = default, string note = "", string status = "",
+        long? received = null, string? peer = null, PeerInfo[]? peerList = null)
     {
         var time = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         var hex = bytes.IsEmpty ? "" : BitConverter.ToString(bytes.ToArray()).Replace('-', ' ');
         long? elapsed = status is "reply" or "exception" or "timeout"
             ? Math.Max(0, (long)Math.Round(Stopwatch.GetElapsedTime(writtenAt, received ?? Stopwatch.GetTimestamp()).TotalMilliseconds))
             : null;
-        publish(new(type, time, hex, note, status, type == "rx" ? replies.MatchedHex : null, elapsed));
+        publish(new(type, time, hex, note, status, type == "rx" && !server ? replies.MatchedHex : null, elapsed, peer, peerList));
     }
 
+    public async Task SetSignalsAsync(bool dtr, bool rts, CancellationToken cancellationToken)
+    {
+        if (tcp || wire is null) throw new InvalidOperationException("仅串口会话支持设置 DTR/RTS");
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (stop.IsCancellationRequested) throw new InvalidOperationException("请先打开串口");
+            wire.SetSignals(dtr, rts);
+        }
+        finally { gate.Release(); }
+    }
+
+    public Task SendAsync(byte[] data, bool write, CancellationToken cancellationToken,
+        bool crcSelected = false) => SendAsync(data, write, cancellationToken, crcSelected, null);
+
     public async Task SendAsync(byte[] data, bool write, CancellationToken cancellationToken,
-        bool crcSelected = false)
+        bool crcSelected, string? target)
     {
         if (data.Length == 0) throw new ArgumentException("请输入原始报文");
+        if (server)
+        {
+            await SendServerAsync(data.ToArray(), target, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
             throw new InvalidOperationException("正在等待回复");
         var bytes = data.ToArray();
@@ -92,7 +174,7 @@ public sealed class Link : IAsyncDisposable
             {
                 while (confirmed < bytes.Length)
                 {
-                    var n = await wire.WriteAsync(bytes.AsMemory(confirmed), deadline.Token).ConfigureAwait(false);
+                    var n = await wire!.WriteAsync(bytes.AsMemory(confirmed), deadline.Token).ConfigureAwait(false);
                     if (n <= 0) throw new IOException("写入中断");
                     confirmed += n;
                 }
@@ -127,6 +209,157 @@ public sealed class Link : IAsyncDisposable
         {
             if (waiting == null) Volatile.Write(ref busy, 0);
             gate.Release();
+        }
+    }
+
+    private async Task SendServerAsync(byte[] bytes, string? target, CancellationToken cancellationToken)
+    {
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+            throw new InvalidOperationException("正在发送");
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (stop.IsCancellationRequested) throw new InvalidOperationException("请先启动监听");
+            cancellationToken.ThrowIfCancellationRequested();
+            List<ServerPeer> targets;
+            lock (peersGate)
+            {
+                if (peers.Count == 0) throw new InvalidOperationException("暂无已连接的客户端");
+                if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
+                    targets = [.. peers];
+                else if (!string.IsNullOrEmpty(target))
+                {
+                    var match = peers.Find(p => p.Id == target);
+                    if (match is null) throw new InvalidOperationException("目标客户端已断开");
+                    targets = [match];
+                }
+                else targets = [peers[^1]];
+            }
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            var sentAny = false;
+            var peerChanged = false;
+            foreach (var client in targets)
+            {
+                var confirmed = 0;
+                try
+                {
+                    while (confirmed < bytes.Length)
+                    {
+                        var n = await client.Socket.SendAsync(bytes.AsMemory(confirmed), SocketFlags.None, deadline.Token).ConfigureAwait(false);
+                        if (n <= 0) throw new IOException("写入中断");
+                        confirmed += n;
+                    }
+                    sentAny = true;
+                    Emit("tx", bytes, peer: client.Address);
+                }
+                catch (Exception ex) when (NetworkError(ex))
+                {
+                    if (confirmed > 0)
+                    {
+                        sentAny = true;
+                        Emit("tx", bytes.AsSpan(0, confirmed), peer: client.Address);
+                    }
+                    Emit("failed", note: $"发送至 {client.Address} 失败，已发送 {confirmed} 字节", status: "failed", peer: client.Address);
+                    if (RemovePeer(client)) peerChanged = true;
+                }
+            }
+            if (peerChanged && !stop.IsCancellationRequested)
+                Emit("peers", peerList: SnapshotPeers());
+            if (!sentAny && targets.Count == 1) return;
+        }
+        finally
+        {
+            Volatile.Write(ref busy, 0);
+            gate.Release();
+        }
+    }
+
+    private bool RemovePeer(ServerPeer peer)
+    {
+        bool removed;
+        lock (peersGate) removed = peers.Remove(peer);
+        try { peer.Socket.Dispose(); } catch { }
+        return removed;
+    }
+
+    private async Task AcceptLoopAsync()
+    {
+        var tasks = new List<Task>();
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var socket = await listener!.AcceptSocketAsync(stop.Token).ConfigureAwait(false);
+                socket.NoDelay = true;
+                var address = socket.RemoteEndPoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "未知客户端";
+                var peer = new ServerPeer("c" + Interlocked.Increment(ref peerSeq), address, socket);
+                PeerInfo[] list;
+                lock (peersGate)
+                {
+                    peers.Add(peer);
+                    list = peers.Select(p => new PeerInfo(p.Id, p.Address)).ToArray();
+                }
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (!stop.IsCancellationRequested) Emit("peers", peerList: list);
+                }
+                finally { gate.Release(); }
+                peer.Reader = Task.Run(() => ReadPeerLoopAsync(peer));
+                tasks.Add(peer.Reader);
+                tasks.RemoveAll(t => t.IsCompleted);
+            }
+        }
+        catch (Exception ex) when (NetworkError(ex)) { }
+        finally
+        {
+            List<ServerPeer> remaining;
+            lock (peersGate)
+            {
+                remaining = [.. peers];
+                peers.Clear();
+            }
+            foreach (var peer in remaining)
+            {
+                try { peer.Socket.Dispose(); } catch { }
+            }
+            try { listener?.Stop(); } catch { }
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { }
+        }
+    }
+
+    private async Task ReadPeerLoopAsync(ServerPeer peer)
+    {
+        var buffer = new byte[8192];
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var length = await peer.Socket.ReceiveAsync(buffer, SocketFlags.None, stop.Token).ConfigureAwait(false);
+                if (length == 0) break;
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (!stop.IsCancellationRequested)
+                        Emit("rx", buffer.AsSpan(0, length), peer: peer.Address);
+                }
+                finally { gate.Release(); }
+            }
+        }
+        catch (Exception ex) when (NetworkError(ex)) { }
+        finally
+        {
+            if (RemovePeer(peer) && !stop.IsCancellationRequested)
+            {
+                await gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (!stop.IsCancellationRequested) Emit("peers", peerList: SnapshotPeers());
+                }
+                finally { gate.Release(); }
+            }
         }
     }
 
@@ -168,7 +401,7 @@ public sealed class Link : IAsyncDisposable
         {
             while (!stop.IsCancellationRequested)
             {
-                var length = await wire.ReadAsync(buffer, stop.Token).ConfigureAwait(false);
+                var length = await wire!.ReadAsync(buffer, stop.Token).ConfigureAwait(false);
                 var received = Stopwatch.GetTimestamp();
                 if (length == 0) break;
                 await gate.WaitAsync().ConfigureAwait(false);
@@ -199,7 +432,7 @@ public sealed class Link : IAsyncDisposable
             finally
             {
                 gate.Release();
-                try { wire.Dispose(); }
+                try { wire?.Dispose(); }
                 catch (Exception ex) when (NetworkError(ex)) { }
             }
         }
@@ -208,6 +441,10 @@ public sealed class Link : IAsyncDisposable
     private async Task CloseAsync()
     {
         stop.Cancel();
+        if (listener is not null)
+        {
+            try { listener.Stop(); } catch { }
+        }
         await reading.ConfigureAwait(false);
         stop.Dispose();
     }

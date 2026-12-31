@@ -16,11 +16,12 @@ internal sealed class Session(string protocol)
         if (command.Version <= _version) throw new InvalidOperationException("报文已更新，请核对后发送");
         _preview = null;
         _version = command.Version;
-        _crcSelected = command.Kind == "crc";
+        _crcSelected = command.Kind is "crc" or "modbus16";
         _preview = command.Kind switch
         {
             "raw" when command.Text is not null => Modbus.Raw(command.Text),
-            "crc" when command.Text is not null => Modbus.Crc(command.Text),
+            "crc" or "modbus16" or "ccitt16" or "crc32" or "0-add8" or "add8" or "xor8" or "add16"
+                when command.Text is not null => Modbus.Checksum(command.Kind, command.Text),
             "decode" when command.Text is not null => Modbus.Decode(Protocol, command.Text),
             "build" when command.Fields is not null => Modbus.Build(Protocol, command.Fields),
             _ => throw new ArgumentException("请检查报文参数")

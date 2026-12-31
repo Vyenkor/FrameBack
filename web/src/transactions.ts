@@ -22,7 +22,7 @@ export const code = (n:number) => n.toString(16).padStart(2,'0').toUpperCase()
 export const fnName = (n:number) => functions[n-1] || '自定义'
 export const locationText = (t:Round) => t.addr == null ? '—' :
   '地址 '+t.addr+'　'+(t.qty != null ? '数量 '+t.qty : '写入 '+t.value)
-export const direction = (r:LinkEvent) => ({tx:'TX',rx:'RX',timeout:'超时',failed:'发送失败',closed:'断开'})[r.type]
+export const direction = (r:LinkEvent) => ({tx:'TX',rx:'RX',timeout:'超时',failed:'发送失败',closed:'断开',peers:''})[r.type]
 export const size = (r:LinkEvent) => r.hex ? (r.hex.length+1)/3 : 0
 const bytes = (hex:string) => hex ? hex.split(' ').map(b=>parseInt(b,16)) : []
 

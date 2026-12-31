@@ -1,12 +1,23 @@
 export type Status = '' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
+export interface PeerInfo {
+  id: string
+  address: string
+}
+export interface LinkInfo {
+  local: string
+  remote: string
+  peers: PeerInfo[]
+}
 export interface LinkEvent {
-  type: 'tx' | 'rx' | 'timeout' | 'failed' | 'closed'
+  type: 'tx' | 'rx' | 'timeout' | 'failed' | 'closed' | 'peers'
   time: string
   hex: string
   note: string
   status: Status
   matchedHex?: string | null
   elapsedMs?: number | null
+  peer?: string | null
+  peers?: PeerInfo[] | null
 }
 interface Response {
   type: 'result'
@@ -27,7 +38,7 @@ declare global {
   interface Window { chrome?: { webview?: NativePort } }
 }
 
-export type Action = 'create' | 'ports' | 'closeSession' | 'open' | 'disconnect' | 'preview' |
+export type Action = 'create' | 'ports' | 'localIps' | 'closeSession' | 'open' | 'disconnect' | 'linkInfo' | 'signals' | 'preview' |
   'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir'
 export type Call = <T = void>(action: Action, session?: string, args?: object) => Promise<T>
 

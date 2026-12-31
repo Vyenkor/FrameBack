@@ -1,11 +1,12 @@
 import { code, fnName, locationText, type Round } from './transactions'
+import { formatHexAs, type ConversionFormat } from './conversion'
 import { reactive } from 'vue'
 import type { LinkEvent } from './bridge'
 import type { Session } from './model'
 
 export type MessageFilters = [time: string, direction: string, hex: string]
 export type ByteDiff = { offsets: number[], length: number }
-export type MessageTableState = { metricsOpen:boolean, raw:boolean, search:string, fc:string, outcome:string, filters: MessageFilters, comparing: boolean, picked: number[] }
+export type MessageTableState = { metricsOpen:boolean, raw:boolean, format:ConversionFormat, search:string, fc:string, outcome:string, filters: MessageFilters, comparing: boolean, picked: number[] }
 
 const widths: [number | null, number | null] = reactive([null, null])
 const sessionStates = new WeakMap<Session, MessageTableState>()
@@ -15,7 +16,7 @@ const minimums = [102, 76] as const
 export function getMessageTableState(session: Session): MessageTableState {
   let state = sessionStates.get(session)
   if (!state) {
-    state = { metricsOpen:false, raw:false, search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] }
+    state = { metricsOpen:false, raw:true, format:'HEX', search:'', fc:'', outcome:'', filters: ['', '', ''], comparing: false, picked: [] }
     sessionStates.set(session, state)
   }
   return state
@@ -34,7 +35,8 @@ export function matchesRound(state:MessageTableState,t:Round,row:LinkEvent) {
     if (!matchesMessage(row,state.filters)) return false
   } else if ((state.outcome && state.outcome !== t.state) || (state.fc && String(t.fn) !== state.fc)) return false
   const term=state.search.trim().toLowerCase()
-  return !term || [row.hex,row.hex.replaceAll(' ',''),row.time,t.state,t.fn==null?'原始报文':code(t.fn)+' '+fnName(t.fn),locationText(t),'#'+t.id].join(' ').toLowerCase().includes(term)
+  const formatted = state.format === 'HEX' || !row.hex ? '' : formatHexAs(row.hex, state.format)
+  return !term || [row.hex,row.hex.replaceAll(' ',''),formatted,row.time,t.state,t.fn==null?'原始报文':code(t.fn)+' '+fnName(t.fn),locationText(t),'#'+t.id].join(' ').toLowerCase().includes(term)
 }
 
 export function filterMessages(rows: LinkEvent[], filters: MessageFilters): Array<{ row: LinkEvent, index: number }> {
