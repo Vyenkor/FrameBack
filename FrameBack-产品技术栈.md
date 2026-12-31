@@ -2,11 +2,13 @@
 
 <img src="./assets/FrameBack-lockup.svg" alt="FrameBack" width="204" height="48">
 
-**V0.3.0　｜　2026 年 12 月 28 日　｜　桌面版**
+**V0.3.1　｜　2026 年 12 月 31 日　｜　桌面版**
 
 FrameBack 使用 **C# 和 .NET 10 负责通讯，WebView2 承载 Vue 3 界面，Inno Setup 制作 Windows 安装包**。界面沿用 HTML 原型的样式、图标和动效，桌面程序管理 TCP、串口和本机终端进程。
 
 功能范围以 [MVP 产品设计](./FrameBack-MVP产品设计.md) 为准。视觉、用语和动效以 [DESIGN.md](./DESIGN.md) 为准。`FrameBack-Graphite.html` 固定在 `806fa0d`，保留`FrameBack.html`供回归检查。工程结构、构建命令及通讯验证见 [开发与验证说明](./DEVELOPMENT.md)。
+
+V0.3.1 沿用 V0.3.0 的桌面架构。TCP 服务端在写出前按客户端连接标识核对接收方，广播时核对确认过的客户端列表。
 
 ## 1. 技术选型
 

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { appendEvent, metrics, registers, hasCRC, type Round } from '../src/transactions'
+import { appendEvent, metrics, registers, hasCRC, csv, type Round } from '../src/transactions'
 import { newSession, parameters } from '../src/model'
 import { roundLayout, roundWidths, changeRoundWidth } from '../src/columnLayout'
 import { getMessageTableState, matchesRound } from '../src/messageTable'
@@ -101,4 +101,12 @@ it('completes TCP server write transactions immediately and keeps subsequent pee
   appendEvent(s,{...base,type:'rx',hex:'41 54',status:'',peer:'127.0.0.1:50000'})
   expect(s.rounds.map(r=>r.state)).toEqual(['正常','接收'])
   expect(metrics(s.rounds)).toEqual({total:1,ok:1,errors:0,timeout:0,rate:'100%',avg:'—'})
+})
+it('exports the peer address as the final CSV field and leaves it empty when absent',()=>{
+  const t:Round={id:1,time:base.time,indices:[],open:false,state:'正常',format:'U16'}
+  const rows=[
+    {t,row:{...base,type:'tx' as const,hex:'01 03',peer:'127.0.0.1:50000'}},
+    {t,row:{...base,type:'rx' as const,hex:'01 03',peer:null}},
+  ]
+  expect(csv(rows)).toBe('\ufeff事务,时间,方向,十六进制原文,功能码,地址,数量,结果,耗时(ms),对端地址\r\n1,23:59:59.999,TX,01 03,,,,正常,,127.0.0.1:50000\r\n1,23:59:59.999,RX,01 03,,,,正常,,')
 })

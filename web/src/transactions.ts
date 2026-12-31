@@ -98,7 +98,7 @@ export function metrics(rounds:Round[]) {
 }
 
 export function csv(lines:{t:Round,row:LinkEvent}[]) {
-  return '\ufeff事务,时间,方向,十六进制原文,功能码,地址,数量,结果,耗时(ms)\r\n'+lines.map(({t,row})=>
-    [t.id,row.time,direction(row),row.hex,t.fn==null?'':code(t.fn),t.addr,t.qty,t.state,t.ms].join(',')
+  return '\ufeff事务,时间,方向,十六进制原文,功能码,地址,数量,结果,耗时(ms),对端地址\r\n'+lines.map(({t,row})=>
+    [t.id,row.time,direction(row),row.hex,t.fn==null?'':code(t.fn),t.addr,t.qty,t.state,t.ms,row.peer ?? ''].join(',')
   ).join('\r\n')
 }

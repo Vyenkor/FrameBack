@@ -6,6 +6,7 @@ const views = new WeakMap<Session, { query:string, folded:Set<string>, packet:st
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { endpoint, describe } from './model'
+import { destination, isServer, stillSelected, targetIssue, type Destination } from './targets'
 import { locked, running } from './series'
 import { parseHex } from './conversion'
 import { focusId, hideHint, moves, preference, remember } from './ui'
@@ -14,7 +15,7 @@ import { emptyLibrary, findPackets, libraryKey, mergeLibrary, movePacket, readLi
 import Icon from './Icon.vue'
 
 const props = defineProps<{s:Session, open:boolean}>()
-const emit = defineEmits<{ toggle:[open:boolean], fill:[hex:string], send:[hex:string, generation:number], notice:[text:string] }>()
+const emit = defineEmits<{ toggle:[open:boolean], fill:[hex:string], send:[hex:string, generation:number, saved?:Destination], notice:[text:string] }>()
 const s = props.s
 const view = reactive(views.get(s) ?? { query:'', folded:new Set<string>(), packet:'', folder:'', scroll:0 })
 views.set(s, view)
@@ -369,12 +370,14 @@ function download(folder?:Folder) {
   setTimeout(() => URL.revokeObjectURL(a.href),30000)
   close()
 }
-const pending = ref<{name:string,hex:string,generation:number,address:string}>()
-const unavailable = computed(() => !s.generation || s.closed || s.disconnecting || s.validating || locked(s))
-const stale = computed(() => unavailable.value || pending.value?.generation !== s.generation || pending.value?.address !== endpoint(s))
+const pending = ref<{name:string,hex:string,generation:number,address:string,saved?:Destination,recipients:string[]}>()
+const unavailable = computed(() => !s.generation || s.closed || s.disconnecting || s.validating || locked(s) || !!targetIssue(s))
+const stale = computed(() => unavailable.value || pending.value?.generation !== s.generation ||
+  pending.value.address !== endpoint(s) || !stillSelected(s, pending.value.saved))
 const fillTip = computed(() => locked(s) ? (running(s) ? '定时发送中' : '等待回复') : undefined)
 const sendPacketTip = computed(() => {
-  if (!s.generation) return s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
+  if (!s.generation) return isServer(s) ? '请先启动监听' : s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
+  if (targetIssue(s)) return targetIssue(s)
   if (locked(s)) return running(s) ? '定时发送中' : '等待回复'
   if (s.validating) return '正在校验报文'
   return undefined
@@ -382,11 +385,14 @@ const sendPacketTip = computed(() => {
 const staleReason = computed(() => {
   if (!s.generation) return s.protocol === 'TCP' ? '设备已断开连接，请重新连接后再发送' : '串口已关闭，请重新打开串口后再发送'
   if (locked(s)) return running(s) ? '定时发送中，无法插入发送' : '等待回复，请稍后再试'
+  if (!stillSelected(s, pending.value?.saved)) return '客户端已变更，请重新确认'
   return '连接已变更，请重新确认'
 })
 function confirm(p: Packet) {
   if (unavailable.value) return
-  pending.value = {name:p.name,hex:p.hex,generation:s.generation,address:endpoint(s)}
+  const saved = destination(s)
+  const recipients = s.peers.filter(peer => saved?.target === 'all' || peer.id === saved?.target).map(peer => peer.address)
+  pending.value = {name:p.name,hex:p.hex,generation:s.generation,address:endpoint(s),saved,recipients}
   show('确认发送')
 }
 function send() {
@@ -394,7 +400,7 @@ function send() {
   const payload = pending.value
   pending.value = undefined
   close(false)
-  emit('send',payload.hex,payload.generation)
+  emit('send',payload.hex,payload.generation,payload.saved)
 }
 </script>
 
@@ -499,6 +505,7 @@ function send() {
     <template v-else-if="mode==='确认发送' && pending">
       <strong>{{ pending.name }}</strong>
       <p>{{ s.protocol }}　{{ pending.address }}</p>
+      <p v-if="pending.saved">发送至　{{ pending.recipients.join('、') }}</p>
       <code class="packetHex" tabindex="0">{{ pending.hex }}</code>
       <p>原样发送　{{ (pending.hex.length+1)/3 }} 字节</p>
       <p v-if="stale" class="bad" role="alert">{{ staleReason }}</p>

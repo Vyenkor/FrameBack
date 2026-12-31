@@ -149,12 +149,12 @@ public sealed class Link : IAsyncDisposable
         bool crcSelected = false) => SendAsync(data, write, cancellationToken, crcSelected, null);
 
     public async Task SendAsync(byte[] data, bool write, CancellationToken cancellationToken,
-        bool crcSelected, string? target)
+        bool crcSelected, string? target, string[]? targetIds = null)
     {
         if (data.Length == 0) throw new ArgumentException("请输入原始报文");
         if (server)
         {
-            await SendServerAsync(data.ToArray(), target, cancellationToken).ConfigureAwait(false);
+            await SendServerAsync(data.ToArray(), target, targetIds, cancellationToken).ConfigureAwait(false);
             return;
         }
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
@@ -212,7 +212,7 @@ public sealed class Link : IAsyncDisposable
         }
     }
 
-    private async Task SendServerAsync(byte[] bytes, string? target, CancellationToken cancellationToken)
+    private async Task SendServerAsync(byte[] bytes, string? target, string[]? targetIds, CancellationToken cancellationToken)
     {
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
             throw new InvalidOperationException("正在发送");
@@ -224,16 +224,25 @@ public sealed class Link : IAsyncDisposable
             List<ServerPeer> targets;
             lock (peersGate)
             {
-                if (peers.Count == 0) throw new InvalidOperationException("暂无已连接的客户端");
                 if (string.Equals(target, "all", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (targetIds is not null)
+                    {
+                        var confirmedIds = targetIds.ToHashSet(StringComparer.Ordinal);
+                        if (confirmedIds.Count != targetIds.Length || confirmedIds.Count != peers.Count ||
+                            peers.Any(p => !confirmedIds.Contains(p.Id)))
+                            throw new InvalidOperationException("客户端已变更，请重新确认");
+                    }
+                    if (peers.Count == 0) throw new InvalidOperationException("暂无已连接的客户端");
                     targets = [.. peers];
+                }
                 else if (!string.IsNullOrEmpty(target))
                 {
                     var match = peers.Find(p => p.Id == target);
                     if (match is null) throw new InvalidOperationException("目标客户端已断开");
                     targets = [match];
                 }
-                else targets = [peers[^1]];
+                else throw new InvalidOperationException("请选择客户端");
             }
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, cancellationToken);

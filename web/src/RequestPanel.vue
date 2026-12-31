@@ -276,8 +276,9 @@ function send() {
         <select v-if="isServer(s) && s.generation" id="peerTarget" v-model="s.targetPeer"
           :disabled="pending || !s.peers.length" aria-label="发送目标客户端" data-tip="选择发送目标客户端">
           <option v-if="!s.peers.length" value="">等待客户端连接</option>
+          <option v-else-if="!s.targetPeer" value="" disabled>请选择客户端</option>
           <option v-for="peer in s.peers" :key="peer.id" :value="peer.id">{{ peer.address }}</option>
-          <option v-if="s.peers.length > 1" value="all">全部客户端（{{ s.peers.length }}）</option>
+          <option v-if="s.peers.length > 1 || s.targetPeer === 'all'" value="all">全部客户端（{{ s.peers.length }}）</option>
         </select>
         <button v-if="!s.assisted" id="convert" class="lite" :disabled="pending"
           :aria-label="'发送格式：' + s.sendFormat + '，切换为 ' + nextFormat(s.sendFormat)"

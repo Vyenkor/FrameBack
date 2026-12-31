@@ -47,6 +47,8 @@ internal sealed class ReplyTracker(bool tcp)
                 if (body[1] is 3 or 4) size = quantity * 2;
                 if (body[1] is 5 or 6) echo = BinaryPrimitives.ReadUInt32BigEndian(body[2..]);
             }
+            if (body.Length >= 6 && body[1] is 15 or 16)
+                echo = BinaryPrimitives.ReadUInt32BigEndian(body[2..]);
             return new(tcp ? Word(data) : 0, body[0], body[1], size, echo);
         }
 

@@ -6,6 +6,16 @@ const session = () => newSession('s1', 'TCP', parameters())
 const raw = (hex: string): Preview => ({ hex, length: hex.split(' ').length, fields: null, error: null, invalidField: null })
 
 describe('connection settings', () => {
+  it('does not forward a hidden client port when opening a listener', async () => {
+    const s = newSession('listener', 'TCP', { ...parameters(), role:'server', localPort:'5020', port:'3000000000' })
+    const call = vi.fn(async (action: string) => action === 'open' ? 7 : undefined)
+    await new Controller(call as Call).connect(s)
+    expect(call).toHaveBeenCalledWith('open', s.id, { endpoint: expect.objectContaining({
+      port: 0, localPort: 5020, role: 'server'
+    }) })
+    expect(s.params.port).toBe('3000000000')
+    expect(s.opening).toBe(false)
+  })
   it('matches the next suggested host without exceeding the IPv4 range', () => {
     expect(parameters().ip).toBe('192.168.1.20')
     expect(parameters(1).ip).toBe('192.168.1.21')

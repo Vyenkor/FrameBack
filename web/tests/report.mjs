@@ -12,9 +12,19 @@ const rows = source.map(row => {
   return { ...row, size:x+'-'+y, scale, mode:ids.join('-') }
 })
 const serial = JSON.parse(await fs.readFile(path.join(evidence,'tcp-peer-and-app.json'),'utf8')).ports
-const cases = serial.length ? 65 : 60
-const modes = [...new Set(rows.map(row=>row.mode))]
-assert.equal(modes.length,cases)
+// Keep an independent list so a missing scene cannot be masked by a new one.
+const modes = [
+  'start','tab-hover','side-hover','quick','raw','session-group-collapsed','recent','closed-tab',
+  'protocol','create-tcp','resized','empty','editing','waiting','connected','metrics-drawer',
+  'registers','format-i16','format-bin','format-float','format-hex','round-width','round-filter',
+  'frames','keyboard','direction-filter','byte-filter','filtered','empty-filter','columns',
+  'choose','diff','all-bytes','reused','crc','timer','timer-error','timer-running','timer-completed',
+  'assembly','bad-request','select-coil','coil','write','write-reply','exception','timeout','compact',
+  ...(serial.length ? ['create-rtu','rtu','rtu-assembly','bad-station','rtu-write'] : []),
+  'create-powershell','powershell','powershell-history','create-cmd','cmd','cmd-history','recent-all','switched','rail'
+]
+const cases = modes.length
+assert.deepEqual([...new Set(rows.map(row=>row.mode))],modes)
 for (const [w,h,scale] of layouts)
   assert.deepEqual(rows.filter(row=>row.scale===String(scale) && row.size===w+'-'+h).map(row=>row.mode),modes)
 assert.equal(rows.length, cases * layouts.length, 'Expected the complete design and desktop capture matrix')

@@ -45,6 +45,26 @@ describe('local packet library', () => {
 })
 
 describe('confirmed library send',()=>{
+  it.each(['selected', 'all'])('rejects a changed %s destination during asynchronous preview', async mode=>{
+    const s = newSession('server','TCP',{ ...parameters(),role:'server' })
+    const a = { id:'a',address:'127.0.0.1:3001' }, b = { id:'b',address:'127.0.0.1:3002' }
+    s.generation = 2
+    s.peers = [a,b]
+    s.targetPeer = mode === 'all' ? 'all' : 'a'
+    const calls:string[] = []
+    const c = new Controller((async (action:string) => {
+      calls.push(action)
+      if (calls.length === 1) {
+        s.peers = [b]
+        if (mode === 'selected') s.targetPeer = 'b'
+      }
+      return { hex:'AA', length:1 }
+    }) as Call)
+    await c.sendLibrary(s,'AA',2,()=>true)
+    expect(calls[0]).toBe('preview')
+    expect(calls).not.toContain('send')
+    expect(s.busy || s.librarySending).toBe(false)
+  })
   it.each(['switched','disconnected','mismatch','timer','old generation'])('blocks %s before writing',async reason=>{
     const s=newSession('id','RTU',parameters())
     s.generation=3

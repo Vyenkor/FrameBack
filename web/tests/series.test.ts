@@ -28,6 +28,27 @@ function setup() {
 describe('bounded, non-overlapping scheduled sends', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
+  it.each(['disconnect', 'selection', 'broadcast'])('stops when the server target changes (%s)', async change => {
+    const { s, ctl, written, tx } = setup()
+    s.params.role = 'server'
+    const a = { id: 'a', address: '127.0.0.1:3001' }, b = { id: 'b', address: '127.0.0.1:3002' }
+    s.peers = [a,b]
+    s.targetPeer = change === 'broadcast' ? 'all' : a.id
+    expect(ctl.startSeries(s,100,3)).toBe(true)
+    tx()
+    await vi.advanceTimersByTimeAsync(0)
+    if (change === 'selection') s.targetPeer = b.id
+    else ctl.receive(s,7,{type:'peers',peers:[b],time:'',status:'',hex:'',note:''})
+    await vi.advanceTimersByTimeAsync(250)
+    expect(written()).toHaveLength(1)
+    expect(s.series?.phase).toBe('stopped')
+    if (change === 'disconnect') {
+      expect(s.targetPeer).toBe('')
+      expect(canSend(s)).toBe(false)
+      expect(ctl.startSeries(s,100,3)).toBe(false)
+    }
+    if (change === 'broadcast') expect(written()[0]).toMatchObject({ target:'all', targetIds:['a','b'] })
+  })
   it.each([[99,1],[60001,1],[500,0],[500,1001],[100.5,3],[400,1.5],[NaN,1]])('rejects %s ms, %s rounds', (ms,times) => {
     const {s,ctl,written} = setup()
     expect(seriesIssue(s,ms,times)).not.toBe('')
