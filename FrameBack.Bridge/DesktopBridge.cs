@@ -78,6 +78,9 @@ public sealed class DesktopBridge : IAsyncDisposable
             case "ports":
                 Reply(cmd, Link.GetPorts());
                 return Task.CompletedTask;
+            case "localIps":
+                Reply(cmd, Link.GetLocalAddresses());
+                return Task.CompletedTask;
             case "minimize" or "maximize" or "close":
                 Reply(cmd);
                 window(cmd.Action);
@@ -136,13 +139,24 @@ public sealed class DesktopBridge : IAsyncDisposable
                 if (current?.Waiting == true) throw new InvalidOperationException("等待回复");
                 Reply(cmd, session.Edit(cmd));
                 return Task.CompletedTask;
+            case "linkInfo":
+                if (current?.Link is null || current.Generation != cmd.Generation)
+                    throw new InvalidOperationException("连接已变更");
+                Reply(cmd, current.Link.GetInfo());
+                return Task.CompletedTask;
+            case "signals":
+                if (session.Protocol != "RTU") throw new ArgumentException("仅串口会话支持设置 DTR/RTS");
+                if (current?.Link is null || current.Generation != cmd.Generation)
+                    throw new InvalidOperationException("请先打开串口");
+                if (cmd.Dtr is null || cmd.Rts is null) throw new ArgumentException("请提供 DTR 和 RTS 状态");
+                return SignalsAsync(cmd, current, cmd.Dtr.Value, cmd.Rts.Value);
             case "send":
                 if (current?.Link is null || current.Generation != cmd.Generation)
                     throw new InvalidOperationException(session.Protocol == "TCP" ? "请先连接" : "请先打开串口");
                 if (current.Waiting) throw new InvalidOperationException("等待回复");
                 var request = session.TakeRequest(cmd);
-                current.Waiting = true;
-                return SendAsync(cmd, current, request);
+                if (!current.Link.IsServer) current.Waiting = true;
+                return SendAsync(cmd, current, request, cmd.Target);
             default:
                 throw new ArgumentException("操作无效");
         }
@@ -255,12 +269,18 @@ public sealed class DesktopBridge : IAsyncDisposable
         }
     }
 
-    private async Task SendAsync(Command cmd, Connection connection, (byte[] Bytes, bool Write, bool CrcSelected) request)
+    private async Task SignalsAsync(Command cmd, Connection connection, bool dtr, bool rts)
+    {
+        await connection.Link!.SetSignalsAsync(dtr, rts, connection.Stop.Token).ConfigureAwait(false);
+        lock (_gate) Reply(cmd);
+    }
+
+    private async Task SendAsync(Command cmd, Connection connection, (byte[] Bytes, bool Write, bool CrcSelected) request, string? target)
     {
         try
         {
             await connection.Link!.SendAsync(request.Bytes, request.Write, connection.Stop.Token,
-                request.CrcSelected).ConfigureAwait(false);
+                request.CrcSelected, target).ConfigureAwait(false);
             lock (_gate) Reply(cmd);
         }
         catch

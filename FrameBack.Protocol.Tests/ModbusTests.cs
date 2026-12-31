@@ -171,6 +171,24 @@ public sealed class ModbusTests
         Assert.Null(result.Fields);
     }
 
+    [Theory]
+    [InlineData("crc", "01 03 00 00 00 02", "01 03 00 00 00 02 C4 0B", 8)]
+    [InlineData("modbus16", "01 03 00 00 00 02 C4 0B", "01 03 00 00 00 02 C4 0B", 8)]
+    [InlineData("ccitt16", "31 32 33 34 35 36 37 38 39", "31 32 33 34 35 36 37 38 39 29 B1", 11)]
+    [InlineData("crc32", "31 32 33 34 35 36 37 38 39", "31 32 33 34 35 36 37 38 39 CB F4 39 26", 13)]
+    [InlineData("0-add8", "01 03 00 00 00 02", "01 03 00 00 00 02 FA", 7)]
+    [InlineData("add8", "01 03 00 00 00 02", "01 03 00 00 00 02 06", 7)]
+    [InlineData("add8", "FF 02", "FF 02 01", 3)]
+    [InlineData("xor8", "41 54", "41 54 15", 3)]
+    [InlineData("add16", "FF FF", "FF FF 01 FE", 4)]
+    public void Checksum_appends_expected_tail_bytes(string kind, string input, string expectedHex, int expectedLength)
+    {
+        var result = Modbus.Checksum(kind, input);
+        Assert.Null(result.Error);
+        Assert.Equal(expectedHex, result.Hex);
+        Assert.Equal(expectedLength, result.Length);
+    }
+
     private static FrameFields Fields(string protocol, string unit, string fn, string qty, string coil, string value, string addr = "0", int tid = 42, string station = "1") =>
         new(protocol == "TCP" ? unit : "", protocol == "RTU" ? unit : station, fn, addr, qty, coil, value, tid);
 }

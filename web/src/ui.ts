@@ -17,6 +17,11 @@ watch(motion, mode => {
   document.documentElement.dataset.motion = mode
   remember('motion', mode)
 }, { immediate: true })
+const savedAutoConnect = preference('autoConnect')
+export const autoConnectOnCreate = ref(savedAutoConnect !== 'no')
+watch(autoConnectOnCreate, enabled => {
+  remember('autoConnect', enabled ? 'yes' : 'no')
+})
 
 export function useSpinner(waiting: () => boolean) {
   const delayed = ref(false)

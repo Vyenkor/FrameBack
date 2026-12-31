@@ -19,7 +19,12 @@ async function add(name,text) {
 }
 try {
   assert.equal(await p.locator('#toggleLibrary').count(),0)
+  const initial = once(peer.server,'connection')
   await create(p,'TCP',peer.port)
+  await initial
+  await p.waitForSelector('#connect[aria-label="断开"]')
+  await click('#connect')
+  await p.waitForSelector('#connect[aria-label="连接"]')
   assert.equal(await p.getAttribute('#toggleLibrary','aria-label'),'展开报文库')
   await click('#toggleLibrary')
   await settle(p)
@@ -135,11 +140,12 @@ try {
   assert.deepEqual(received,[])
   await click('#packetSend')
   await click('#packetConfirm')
-  await p.waitForSelector('.transaction')
+  await p.waitForSelector('#records .row[data-row="0"]')
   assert.deepEqual(Buffer.from(received),Buffer.from(hex.replaceAll(' ',''),'hex'))
   socket.write(Buffer.from('00010000000701030400010002','hex'))
   await p.waitForSelector('#packetSend:enabled')
   assert.equal(await p.inputValue('#raw'),'FE')
+  await click('#transactions')
   await p.click('.transaction',{button:'right'})
   await click('#savePacket button')
   assert.equal(await p.inputValue('#packetText'),hex)

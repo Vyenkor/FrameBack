@@ -5,7 +5,7 @@ import { settle } from './support.mjs'
 // grouping, selection, sticky headers and the last row participate in layout.
 export async function measureFolds(page) {
   const measurements = {}
-  for (const selector of ['#toggleRail','#request .foldBtn']) {
+  for (const selector of ['#toggleRail']) {
     for (const action of ['collapse','expand']) {
       await settle(page)
       const result = await page.evaluate(async selector => {

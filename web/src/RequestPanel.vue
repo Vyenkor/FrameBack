@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { activeForm, canSend, functions, sendTip, type Session, type Controller, type FrameFields } from './model'
+import { activeChecksum, activeForm, canSend, checksumOptions, functions, isServer, sendTip, type ChecksumMode, type Session, type Controller, type FrameFields } from './model'
+import { decodeFormat, encodeFormat, formatHexAs, isFormatEmpty, nextFormat, type ConversionFormat } from './conversion'
 import { focusId, hideHint } from './ui'
-import FoldButton from './FoldButton.vue'
 import PanelGrip from './PanelGrip.vue'
 import Icon from './Icon.vue'
 import TimerDialog from './TimerDialog.vue'
-import ConversionDialog from './ConversionDialog.vue'
 import { locked, running, stopSeries } from './series'
 
 const props = defineProps<{ s: Session, controller: Controller }>()
 const s = props.s // parent keys each panel by session id
 const text = ref<HTMLTextAreaElement>()
-const tool = ref<'convert' | 'timer'>()
+const crcPicker = ref<HTMLElement>()
+const tool = ref<'timer'>()
 const notice = ref('')
 const undo = ref<() => void>()
 const reuseFlash = ref(false)
@@ -35,17 +35,18 @@ function notify(message: string, restore?: () => void) {
 async function reuse(hex: string) {
   if (pending.value) { notify('发送中'); return }
   saveSelection()
-  const previous = { raw: s.raw, assisted: s.assisted, touched: s.touched, selection: { ...s.rawSelection } }
-  s.folded.request = false
-  s.raw = hex
+  const previous = { raw: s.raw, sendFormat: s.sendFormat, assisted: s.assisted, touched: s.touched, selection: { ...s.rawSelection } }
+  const filled = formatHexAs(hex, s.sendFormat)
+  s.raw = filled
   s.touched = true
   s.assisted = false
   reuseFlash.value = false
   void props.controller.validateDraft(s)
   notify('已填入原始报文', () => {
     hideNotice()
-    if (pending.value || s.raw !== hex || s.assisted) return
+    if (pending.value || s.raw !== filled || s.assisted) return
     s.raw = previous.raw
+    s.sendFormat = previous.sendFormat
     s.touched = previous.touched
     s.assisted = previous.assisted
     s.rawSelection = previous.selection
@@ -54,25 +55,54 @@ async function reuse(hex: string) {
     void nextTick(restoreSelection)
   })
   await nextTick()
-  if (!text.value || s.raw !== hex || s.assisted) return
+  if (!text.value || s.raw !== filled || s.assisted) return
   text.value.focus({ preventScroll: true })
-  text.value.setSelectionRange(hex.length, hex.length)
+  text.value.setSelectionRange(filled.length, filled.length)
   // Restart the brief highlight even on two quick successive double clicks.
   void text.value.offsetWidth
   reuseFlash.value = true
 }
-function tools(name: 'timer' | 'convert') {
+function openTimer() {
   hideNotice()
   hideHint()
-  if (name === 'timer' && scheduled.value) { stopSeries(s); return }
-  if (scheduled.value) return
-  tool.value = name
+  if (scheduled.value) { stopSeries(s); return }
+  tool.value = 'timer'
+}
+function cycleSendFormat() {
+  if (pending.value || s.assisted) return
+  hideNotice()
+  hideHint()
+  const current = s.sendFormat
+  const next = nextFormat(current)
+  if (!isFormatEmpty(current, s.raw)) {
+    try { s.raw = encodeFormat(decodeFormat(current, s.raw), next) }
+    catch { /* Keep unparsed text as-is when switching format. */ }
+  }
+  s.sendFormat = next
+  void props.controller.validateDraft(s)
+  void nextTick(() => focusId('raw'))
+}
+const checksum = computed(() => activeChecksum(s))
+const checksumOption = computed(() => checksumOptions.find(o => o.id === checksum.value) ?? checksumOptions[0])
+const lastChecksumOption = computed(() => checksumOptions.find(o => o.id === s.lastChecksum) ?? checksumOptions[1])
+const checksumLabel = computed(() => checksum.value === 'none' ? lastChecksumOption.value.short : checksumOption.value.short)
+const checksumTip = computed(() => {
+  const opt = checksum.value === 'none' ? lastChecksumOption.value : checksumOption.value
+  return opt.id === 'crc' ? '发送时追加 CRC-16/MODBUS' : `发送时追加 ${opt.label}`
+})
+function selectChecksum(mode: ChecksumMode) {
+  crcPicker.value?.hidePopover()
+  if (pending.value || s.assisted) return
+  hideHint()
+  s.checksum = mode
+  s.autoCRC = mode !== 'none'
+  if (mode !== 'none') s.lastChecksum = mode
+  void props.controller.validateDraft(s)
 }
 function toggleCrc() {
   if (pending.value || s.assisted) return
   hideHint()
-  s.autoCRC = !s.autoCRC
-  void props.controller.validateDraft(s)
+  selectChecksum(checksum.value === 'none' ? s.lastChecksum : 'none')
 }
 defineExpose({ reuse, notify, hideNotice })
 onBeforeUnmount(hideNotice)
@@ -80,9 +110,20 @@ onBeforeUnmount(hideNotice)
 const form = computed(() => activeForm(s))
 const id = computed(() => s.assisted ? 'frame' : 'raw')
 const write = computed(() => s.assisted && s.write)
-const count = computed(() => s.preview ? s.preview.length + ' 字节' +
-  (!s.assisted && s.autoCRC ? '　CRC ' + s.preview.hex.slice(-5) : '') :
-  !s.assisted && !s.raw.trim() ? '0 字节' : '')
+const count = computed(() => {
+  if (!s.preview) return !s.assisted && isFormatEmpty(s.sendFormat, s.raw) ? '0 字节' : ''
+  const opt = checksumOption.value
+  if (s.assisted || opt.id === 'none') return s.preview.length + ' 字节'
+  const chars = opt.bytes * 3 - 1
+  const tag = opt.id === 'crc' ? 'CRC' : opt.label
+  return `${s.preview.length} 字节　${tag} ${s.preview.hex.slice(-chars)}`
+})
+const rawPlaceholder: Record<ConversionFormat, string> = {
+  HEX: '输入十六进制报文',
+  ASCII: '输入 ASCII 报文',
+  '二进制': '输入二进制报文',
+  '十进制': '输入十进制报文',
+}
 type Key = Exclude<keyof FrameFields, 'tid'>
 type Field = [Key, string, number, [string, string][]?]
 const fields = computed<Field[]>(() => {
@@ -158,7 +199,6 @@ async function editor(id: number) {
   if (pending.value) return
   hideNotice()
   saveSelection()
-  s.folded.request = false
   previous = []
   field = undefined
   changed.value = []
@@ -186,7 +226,7 @@ function shortcuts(e: KeyboardEvent) {
     input?.focus(); input?.select()
   } else if (e.key === 'Enter' && !target.closest('#library,#toggleLibrary,#savePacket')) {
     e.preventDefault()
-    if (!e.repeat && !s.folded.request && !target.closest('#sessionTabs,#linkCard,#settings,#streamTools,#metricsDrawer,#filterBox')) send()
+    if (!e.repeat && !target.closest('#sessionTabs,#linkCard,#settings,#streamTools,#metricsDrawer,#filterBox,#crcPicker')) send()
   }
 }
 onMounted(() => document.addEventListener('keydown', shortcuts))
@@ -211,7 +251,7 @@ function send() {
   hideHint()
   if (pending.value) return
   hideNotice()
-  if (!s.assisted && !s.raw.trim() && s.generation) {
+  if (!s.assisted && isFormatEmpty(s.sendFormat, s.raw) && s.generation) {
     s.touched = true
     void props.controller.validateDraft(s)
     focusId('raw')
@@ -223,34 +263,48 @@ function send() {
 </script>
 
 <template>
-  <section :class="{ folded: s.folded.request }" id="request" :style="{ '--raw-height': s.height + 'px' }">
+  <section id="request" :style="{ '--raw-height': s.height + 'px' }">
     <PanelGrip id="grip" v-model="s.height" aria-label="调整输入区高度" :aria-controls="id"
       :min="56" :max="360" :initial="64" reverse />
     <div class="bar">
-      <FoldButton :disabled="scheduled" v-model="s.folded.request" name="发送区" />
       <div class="segment">
         <button v-for="({ id, name }, i) in modes" :key="id" :data-mode="id"
           :aria-pressed="mode === id" :class="{chosen: mode === id}" :disabled="pending" @click="editor(id)"
           @keydown.left.prevent="stepMode(i,-1)" @keydown.right.prevent="stepMode(i,1)">{{ name }}</button>
       </div>
       <div class="tools">
-        <button id="convert" class="lite" aria-label="转换" data-tip="转换" :disabled="scheduled" @click="tools('convert')">
-          <Icon name="swap" /><span class="toolLabel">转换</span>
+        <select v-if="isServer(s) && s.generation" id="peerTarget" v-model="s.targetPeer"
+          :disabled="pending || !s.peers.length" aria-label="发送目标客户端" data-tip="选择发送目标客户端">
+          <option v-if="!s.peers.length" value="">等待客户端连接</option>
+          <option v-for="peer in s.peers" :key="peer.id" :value="peer.id">{{ peer.address }}</option>
+          <option v-if="s.peers.length > 1" value="all">全部客户端（{{ s.peers.length }}）</option>
+        </select>
+        <button v-if="!s.assisted" id="convert" class="lite" :disabled="pending"
+          :aria-label="'发送格式：' + s.sendFormat + '，切换为 ' + nextFormat(s.sendFormat)"
+          :data-tip="'切换为 ' + nextFormat(s.sendFormat)" @click="cycleSendFormat">
+          <Icon name="swap" />{{ s.sendFormat }}
         </button>
-        <button v-if="!s.assisted" id="crc" class="lite" :aria-pressed="s.autoCRC" :disabled="pending"
-          aria-label="发送时追加 CRC-16/MODBUS" data-tip="发送时追加 CRC-16/MODBUS" @click="toggleCrc">
-          <Icon name="check" /><span class="toolLabel">CRC</span>
-        </button>
+        <div v-if="!s.assisted" class="crcGroup" :class="{ active: checksum !== 'none' }">
+          <button id="crc" class="lite" :aria-pressed="checksum !== 'none'" :disabled="pending"
+            :aria-label="checksumTip" :data-tip="checksumTip" @click="toggleCrc">
+            <Icon name="check" /><span class="toolLabel">{{ checksumLabel }}</span>
+          </button>
+          <button id="crcMenu" class="lite crcDrop" type="button" :disabled="pending"
+            popovertarget="crcPicker" aria-haspopup="menu" aria-label="选择校验算法" data-tip="选择校验算法">
+            <Icon name="down" />
+          </button>
+        </div>
         <button id="timer" class="lite" :class="{ dangerBtn: scheduled }" :aria-label="timerTip" :data-tip="timerTip"
-          @click="tools('timer')">
+          @click="openTimer">
           <Icon :name="scheduled ? 'stop' : 'timer'" /><template v-if="scheduled">停止</template><span v-else class="toolLabel">定时发送</span>
         </button>
       </div>
     </div>
     <div class="editorBody">
       <div class="sendLine" :class="{ reused: reuseFlash }" @animationend.self="reuseFlash = false">
-      <label v-if="!s.assisted" class="rawField">报文<textarea ref="text" id="raw" class="mono" spellcheck="false" aria-label="原始十六进制"
-        aria-describedby="reqError" :aria-invalid="s.invalid === id || undefined" placeholder="输入十六进制报文"
+      <label v-if="!s.assisted" class="rawField">报文<textarea ref="text" id="raw" class="mono" spellcheck="false"
+        :aria-label="s.sendFormat === 'HEX' ? '原始十六进制' : s.sendFormat + ' 报文'"
+        aria-describedby="reqError" :aria-invalid="s.invalid === id || undefined" :placeholder="rawPlaceholder[s.sendFormat]"
         :disabled="pending" :value="s.raw" @input="editText" @blur="saveSelection" /></label>
       <div v-else id="parameters" class="fields">
         <label v-for="[key, title, width, list] in fields" :key="key" :style="{ '--w': width + 'px' }">{{ title }}
@@ -274,15 +328,21 @@ function send() {
           <Preview />
           <button class="lite" id="copyFrame" :disabled="!s.frame" @click="copyFrame">复制</button>
         </template>
+        <code v-else-if="s.sendFormat !== 'HEX' && s.preview?.hex" id="rawHexPreview">{{ s.preview.hex }}</code>
         <span id="summary">{{ count }}</span>
-        <span class="bad" id="reqError" role="alert" :hidden="!s.error || s.invalid==='coil' || (!s.assisted && !s.raw.trim())">{{ s.error }}</span>
+        <span class="bad" id="reqError" role="alert" :hidden="!s.error || s.invalid==='coil' || (!s.assisted && isFormatEmpty(s.sendFormat, s.raw))">{{ s.error }}</span>
       </div>
     </div>
   </section>
   <Teleport to="body">
     <div id="notice" role="status" :hidden="!notice">{{ notice }}<button v-if="undo" @click="undo()">撤销</button></div>
-    <ConversionDialog v-if="tool === 'convert'" :text="s.assisted ? s.frame : s.raw" :locked="pending"
-      @apply="reuse" @close="tool = undefined" />
+    <div ref="crcPicker" id="crcPicker" popover="auto" role="menu" aria-label="校验算法">
+      <button v-for="item in checksumOptions" :key="item.id" type="button" role="menuitemradio"
+        :aria-checked="checksum === item.id" :class="{ chosen: checksum === item.id }"
+        :data-checksum="item.id" @click="selectChecksum(item.id)">
+        <span>{{ item.label }}</span><small>{{ item.desc }}</small>
+      </button>
+    </div>
     <TimerDialog v-if="tool === 'timer'" :s="s" :controller="controller" @close="tool = undefined" />
   </Teleport>
 </template>

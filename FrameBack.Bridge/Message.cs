@@ -16,7 +16,8 @@ public static class Origin
 internal sealed record Command(
     long Id, string Action, string Session = "", string? Protocol = null,
     string? Kind = null, string? Text = null, FrameFields? Fields = null,
-    Endpoint? Endpoint = null, long Version = 0, long Generation = 0);
+    Endpoint? Endpoint = null, long Version = 0, long Generation = 0,
+    bool? Dtr = null, bool? Rts = null, string? Target = null);
 
 internal static class Message
 {

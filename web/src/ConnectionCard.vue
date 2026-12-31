@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, onBeforeUnmount, watch } from 'vue'
-import { type Controller, type Session, linkIndicator, endpoint, validate, linkStatus } from './model'
+import { computed, nextTick, ref, onBeforeUnmount, onMounted, watch } from 'vue'
+import { type Controller, type Session, isServer, linkIndicator, endpoint, localSummary, remoteSummary, validate, linkStatus } from './model'
 import { focusId, useSpinner } from './ui'
 import ConnectionFields from './ConnectionFields.vue'
 import Icon from './Icon.vue'
 
-const props = defineProps<{ s: Session, controller: Controller, ports: string[] }>()
-const emit = defineEmits<{ refresh: [], connecting: [session: Session], tabKey: [event: KeyboardEvent] }>()
+const props = defineProps<{ s: Session, controller: Controller, ports: string[], localIps: string[], autoConnect?: boolean }>()
+const emit = defineEmits<{ refresh: [], connecting: [session: Session], tabKey: [event: KeyboardEvent], autoConnected: [] }>()
+const server = computed(() => isServer(props.s))
 const action = computed(() => {
+  if (server.value) {
+    if (props.s.opening) return '正在启动'
+    return props.s.generation ? '停止监听' : '监听'
+  }
   const tcp = props.s.protocol === 'TCP'
   if (props.s.opening) return tcp ? '连接中' : '正在打开'
   return props.s.generation ? (tcp ? '断开' : '关闭串口') : (tcp ? '连接' : '打开串口')
@@ -19,8 +24,21 @@ const expanded = ref(false)
 const draft = ref({ ...props.s.params })
 const changed = ref(false)
 const error = computed(() => props.s.issue?.message || (!changed.value && props.s.linkError))
-const applyLabel = computed(() => !props.s.generation ? action.value
-  : props.s.protocol === 'TCP' ? '重新连接' : '重新打开串口')
+const signalsOnly = computed(() => {
+  const s = props.s, d = draft.value, p = s.params
+  return s.protocol === 'RTU' && !!s.generation &&
+    d.serial === p.serial && d.speed === p.speed && d.bits === p.bits && d.parity === p.parity && d.stop === p.stop &&
+    (d.dtr !== p.dtr || d.rts !== p.rts)
+})
+const applyLabel = computed(() => {
+  if (!props.s.generation) {
+    if (props.s.protocol === 'TCP') return draft.value.role === 'server' ? '监听' : '连接'
+    return action.value
+  }
+  if (signalsOnly.value) return '应用'
+  if (props.s.protocol === 'TCP') return draft.value.role === 'server' ? '重新监听' : '重新连接'
+  return '重新打开串口'
+})
 const now = ref(Date.now())
 const elapsed = computed(() => {
   const t = Math.max(0, Math.floor((now.value - props.s.connectedAt) / 1000))
@@ -35,14 +53,24 @@ watch(() => props.s.generation, value => {
   if (value) timer = setInterval(() => now.value = Date.now(), 1000)
 }, { immediate: true })
 onBeforeUnmount(() => clearInterval(timer))
-const hint = computed(() => ['Modbus ' + props.s.protocol, endpoint(props.s), linkStatus(props.s),
-  props.s.generation ? elapsed.value : '', '编辑连接'].filter(Boolean).join('　'))
+const hint = computed(() => {
+  if (props.s.protocol === 'TCP') {
+    const mode = server.value ? 'Modbus TCP 服务端' : 'Modbus TCP 客户端'
+    const route = server.value
+      ? `本地 ${localSummary(props.s)}　远端 ${remoteSummary(props.s)}`
+      : `本地 ${localSummary(props.s)} → 远端 ${remoteSummary(props.s)}`
+    return [mode, route, linkStatus(props.s), props.s.generation ? elapsed.value : '', '编辑连接'].filter(Boolean).join('　')
+  }
+  return ['Modbus ' + props.s.protocol, endpoint(props.s), linkStatus(props.s),
+    props.s.generation ? elapsed.value : '', '编辑连接'].filter(Boolean).join('　')
+})
 
 function toggle(event: ToggleEvent) {
   expanded.value = event.newState === 'open'
   if (expanded.value) {
     draft.value = { ...props.s.params }
     changed.value = false
+    if (props.s.protocol === 'TCP') emit('refresh')
   } else props.s.issue = null
 }
 async function apply() {
@@ -51,6 +79,13 @@ async function apply() {
   s.issue = validate(s.protocol, next)
   if (s.issue) { focusId(s.issue.key); return }
   changed.value = false
+  if (signalsOnly.value) {
+    const ok = await props.controller.setSignals(s, next.dtr, next.rts)
+    if (s.closed) return
+    if (ok) { emit('connecting', s); card.value?.hidePopover() }
+    else { draft.value = next; changed.value = false }
+    return
+  }
   if (s.generation) {
     await props.controller.connect(s)
     if (s.closed) return
@@ -79,6 +114,12 @@ async function connect() {
   } else if (document.activeElement === document.body || ['connect', 'editLink'].includes(document.activeElement?.id || ''))
     focusId(s.generation ? (s.assisted ? 'fn' : 'raw') : 'connect')
 }
+onMounted(() => {
+  if (props.autoConnect) {
+    emit('autoConnected')
+    void connect()
+  }
+})
 </script>
 
 <template>
@@ -99,8 +140,20 @@ async function connect() {
         <strong>Modbus {{ s.protocol }}</strong><span :class="{ linked: s.generation }">{{ linkStatus(s) }}</span>
         <time v-if="s.generation" id="elapsed" class="mono">{{ elapsed }}</time>
       </div>
-      <ConnectionFields :protocol="s.protocol" :model="draft" :ports="ports" :locked="locked"
+      <div v-if="s.protocol === 'TCP'" class="endpointPair mono" aria-label="本地与远端地址">
+        <span><small>本地</small><b>{{ localSummary(s) }}</b></span>
+        <span><small>{{ server ? '远端客户端' : '远端' }}</small><b>{{ remoteSummary(s) }}</b></span>
+      </div>
+      <ConnectionFields :protocol="s.protocol" :model="draft" :ports="ports" :local-ips="localIps" :locked="locked"
         :invalid="s.issue?.key" @refresh="emit('refresh')" @change="s.issue = null; changed = true" />
+      <div v-if="server && s.generation && s.peers.length" class="peerList">
+        <label>已连入客户端（{{ s.peers.length }}）
+          <select id="linkPeerTarget" v-model="s.targetPeer">
+            <option v-for="peer in s.peers" :key="peer.id" :value="peer.id">{{ peer.address }}</option>
+            <option v-if="s.peers.length > 1" value="all">全部客户端（{{ s.peers.length }}）</option>
+          </select>
+        </label>
+      </div>
       <div class="bad" id="linkError" role="alert" :hidden="!error">{{ error }}</div>
       <div class="linkActions">
         <button type="button" class="lite" @click="card?.hidePopover()">取消</button>

@@ -1,5 +1,5 @@
-#toggleLibrary{margin-left:auto;flex:none}
-#toggleLibrary svg{scale:-1 1}
+#toggleLibrary{margin-left:auto;flex:none;width:28px}
+#toggleLibrary svg{width:14px;height:14px;stroke-width:1.8}
 #toggleLibrary[aria-expanded=true]{background:var(--soft);color:var(--blue)}
 #toggleLibrary[aria-expanded=true]:hover{background:#dadde2}
 #toggleLibrary+.windowButtons{margin-left:0}

@@ -18,9 +18,8 @@ const hex = bytes => bytes.toString('hex').toUpperCase().match(/../g).join(' ')
 const faults = []
 let buffer = Buffer.alloc(0)
 try {
-  await create(p,'TCP',server.port)
   const connected = once(server.server,'connection',{signal:AbortSignal.timeout(8000)})
-  await p.click('#connect')
+  await create(p,'TCP',server.port)
   const [socket] = await connected
   socket.setNoDelay(true)
   socket.on('data',chunk=>{
@@ -68,10 +67,7 @@ try {
   assert.deepEqual(faults,[])
   const status = await p.locator('#timerStatus').innerText()
   assert.equal(status,'已完成 1000 次　正常 990　异常 10　超时 0')
-  assert.equal(await p.locator('.transaction').count(),1000)
-  assert.equal(await p.locator('.transaction .outcome.good').count(),990)
-  await p.click('#frames')
-  await settle(p)
+  assert.equal(await p.getAttribute('#frames','aria-pressed'),'true')
   const log = await p.locator('#records .row').evaluateAll(els=>els.map(el=>[
     el.querySelector('[data-code]')?.dataset.code,el.querySelector('.bytes').childNodes.length ? [...el.querySelector('.bytes').childNodes].filter(n=>!n.classList?.contains('bad')).map(n=>n.textContent).join('') : '',
   ]))
@@ -81,6 +77,12 @@ try {
     assert.deepEqual(log[i*2+1],['RX',response])
   })
   assert.equal(await p.locator('.recordBlock').count(),Math.ceil(log.length/32))
+  await p.click('#transactions')
+  await settle(p)
+  assert.equal(await p.locator('.transaction').count(),1000)
+  assert.equal(await p.locator('.transaction .outcome.good').count(),990)
+  await p.click('#frames')
+  await settle(p)
   const folds = await measureFolds(p)
   console.log('Live 2000 row animation',folds)
   assert.ok(await p.locator('#grid').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<3))
@@ -93,12 +95,6 @@ try {
   const first = () => p.locator('#grid').evaluate(el=>el.scrollTop)
   const offset = await first()
   await p.click('#toggleMetrics')
-  await settle(p)
-  assert.equal(await first(),offset)
-  await p.click('#request .foldBtn')
-  await settle(p)
-  assert.ok(await p.isHidden('#request .editorBody'))
-  await p.click('#request .foldBtn')
   await settle(p)
   assert.equal(await first(),offset)
   const deltas = pairs.slice(1).map((pair,i)=>pair.ms-pairs[i].ms).sort((a,b)=>a-b)

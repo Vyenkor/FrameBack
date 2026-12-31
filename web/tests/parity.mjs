@@ -12,7 +12,7 @@ const rows = []
 const selectors = ['#toggleLibrary','#toggleMetrics','#metricsDrawer','#metrics','#streamTools','.transaction','.regCard','.wire','#preview','.sendLine','#editLink','.brand img', '.lockup', '.sideGroupToggle', '.sideGroupToggle > span', '.sideGroupClip', '#options', '.recent time', '.recent small', '#toggleRail', '#rail', '#tabs', '.session', '#add', 'header', '#newTab', '.tabGroup', '.tabGroup button',
   '.side', '#startPage', '#startPage h1', '.launch button', '.recent button', '.session span', 'main', 'main > section:not(#linkCard)', '#linkCard', '#applyLink', 'main h2', '#findPacket', '#connect', '#linkCard label', '#linkCard input',
   '#linkCard select', '.row.head', '#records', '#records .row', '#records .bytes', '#metrics .volume', '#metrics b',
-  '.foldBtn', '#head select[aria-label="结果"]', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
+  '#head select[aria-label="结果"]', '#grip', '#request .segment', '#request .segment button', '#parameters label', '#parameters input', '#parameters select',
   '.editorBody', '.rawField', '#request textarea', '#tool textarea', '.previewLine', '#summary', '#send', '#motion', 'dialog[open]', '#setup[open] button',
   '#setup[open] input', '#setup[open] select', '#grid', '#head .th', '#head [data-filter]', '[data-col]', '#compare',
   '#clearFilter', '#choose', '#viewDiff', '#records .direction', '#filterBox', '#query',
@@ -157,7 +157,13 @@ async function scenario(width, height, scale) {
       await view.click('#cancel')
       await view.selectOption('#motion','auto',{force:true})
     }
+    const initialConnect = once(peer.server, 'connection')
     await create(p, 'TCP', peer.port)
+    await initialConnect
+    await p.waitForSelector('#connect[aria-label="断开"]')
+    await p.click('#connect')
+    await p.waitForSelector('#connect[aria-label="连接"]')
+    await p.click('#transactions')
     await ref.evaluate(port => {
       const a = create('TCP')
       a.ip = '127.0.0.1'
@@ -226,9 +232,6 @@ async function scenario(width, height, scale) {
     const click = selector => both(view => view.click(selector))
     const fill = (selector,text) => both(view => view.fill(selector,text))
     const escape = () => both(view => view.keyboard.press('Escape'))
-    await click('#request .foldBtn')
-    await check('fold-request')
-    await click('#request .foldBtn')
     await both(view=>view.dblclick('#grip'))
     await p.evaluate(()=>{
       window.captures=[]
@@ -240,7 +243,7 @@ async function scenario(width, height, scale) {
     await p.click('#connect')
     const [socket]=await pair
     await p.waitForSelector('#connect[aria-label="断开"]')
-    await ref.evaluate(()=>{s.online=true;s.connectedAt=Date.now();draw()})
+    await ref.evaluate(local => { window.__localAddr = local; s.online = true; s.connectedAt = Date.now(); draw() }, '127.0.0.1:' + socket.remotePort)
     await check('empty')
     await click('#editLink')
     await check('editing')
@@ -346,12 +349,6 @@ async function scenario(width, height, scale) {
     await p.waitForFunction(()=>document.querySelector('#summary').textContent==='13 字节')
     await check('reused')
     await click('#notice button')
-    await click('#convert')
-    await fill('#fmt1','A\\x00BC')
-    await check('conversion')
-    await fill('#fmt2','256')
-    await check('conversion-error')
-    await escape()
     await fill('#raw','01 03 00 00 00 02')
     await click('#crc')
     await p.waitForFunction(()=>document.querySelector('#summary').textContent.includes('C4 0B'))
@@ -368,7 +365,6 @@ async function scenario(width, height, scale) {
     const [scheduledRequest] = await scheduled
     assert.equal(scheduledRequest.toString('hex'),'010300000002c40b')
     await p.waitForFunction(()=>document.querySelector('#timerStatus').textContent.startsWith('1 / 1'))
-    assert.ok(await p.isDisabled('#request .foldBtn'))
     await sync()
     await ref.evaluate(()=>{
       $('tool').close()
@@ -460,7 +456,14 @@ async function scenario(width, height, scale) {
       },actualPort)
       await check('create-rtu')
       for (const view of [p,ref]) await view.click('#confirm')
-      await p.waitForSelector('#connect[aria-label="打开串口"]')
+      await p.waitForSelector('#connect:not([aria-busy="true"])')
+      if (await p.getAttribute('#connect','aria-label') === '关闭串口') {
+        await p.click('#connect')
+        await p.waitForSelector('#connect[aria-label="打开串口"]')
+      } else if (await p.locator('#linkCard').isVisible()) {
+        await p.keyboard.press('Escape')
+      }
+      await p.click('#transactions')
       assert.deepEqual(await p.locator('#request [data-mode]').allTextContents(),['原始十六进制','读取','写入'])
       assert.equal(await p.locator('#request [data-mode]').first().getAttribute('aria-pressed'),'true')
       for (const view of [p,ref]) await view.selectOption('#motion','auto',{force:true})

@@ -148,11 +148,13 @@ export async function compactReference(page) {
       aside{margin-top:-36px}
       aside,.compact aside{padding-top:44px}
     }
-    #resetCols,#streamTools #resultFilter,#streamTools #direction{display:none!important}
+    #resetCols,#streamTools #resultFilter,#streamTools #direction,#request .foldBtn{display:none!important}
     #head .functionFilter select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
     #sim{width:80px}
-    #toggleLibrary{margin-left:auto;flex:none}
-    #toggleLibrary svg{scale:-1 1}
+    #toggleLibrary{margin-left:auto;flex:none;width:28px}
+    #toggleLibrary svg{width:14px;height:14px;stroke-width:1.8}
+    #settings label.settingCheck{display:flex;align-items:center;gap:8px;cursor:pointer;color:#222225;user-select:none}
+    #settings label.settingCheck input[type=checkbox]{width:15px;height:15px;margin:0;padding:0;border-radius:4px;accent-color:var(--blue);cursor:pointer;flex:none}
     body:has(#logPanel[hidden]) #toggleLibrary{display:none}
     body:has(#logPanel:not([hidden])) #sim{margin-left:0}
   `})
@@ -174,6 +176,31 @@ export async function compactReference(page) {
           const bar = card.querySelector('.bar')
           bar.innerHTML = '<strong>Modbus ' + s.mode + '</strong><span class="linked">已连接</span><time id="elapsed" class="mono"></time>'
           duration()
+          if (s.mode === 'TCP') {
+            const pair = document.createElement('div')
+            pair.className = 'endpointPair mono'
+            pair.setAttribute('aria-label', '本地与远端地址')
+            pair.innerHTML = '<span><small>本地</small><b>' + (window.__localAddr || '自动分配') + '</b></span>' +
+              '<span><small>远端</small><b>' + s.ip + ':' + s.port + '</b></span>'
+            bar.after(pair)
+            const fields = card.querySelector('.fields')
+            if (fields && !fields.querySelector('.tcpRole')) {
+              fields.classList.add('tcpFields')
+              const role = document.createElement('div')
+              role.className = 'tcpRole segment'
+              role.setAttribute('role', 'group')
+              role.setAttribute('aria-label', 'TCP 模式')
+              role.innerHTML = '<button type="button" data-role="client" aria-pressed="true" class="chosen">客户端（连接远端）</button>' +
+                '<button type="button" data-role="server" aria-pressed="false">服务端（本地监听）</button>'
+              fields.prepend(role)
+              const labels = fields.querySelectorAll('label')
+              if (labels[0]?.firstChild) labels[0].firstChild.textContent = '远端 IP'
+              if (labels[1]?.firstChild) labels[1].firstChild.textContent = '远端端口'
+              fields.insertAdjacentHTML('beforeend',
+                '<label style="--w:140px">本地 IP<select id="localIp"><option value="">自动</option></select></label>' +
+                '<label style="--w:78px">本地端口<input id="localPort" placeholder="自动" autocomplete="off"></label>')
+            }
+          }
           const actions = document.createElement('div')
           actions.className = 'linkActions'
           actions.innerHTML = '<button class="lite">取消</button>'
@@ -205,6 +232,38 @@ export async function compactReference(page) {
     observer.observe(topTabs,{childList:true})
     observer.observe(card,{childList:true})
     placeConnection()
+    const setupFields = document.querySelector('#setupFields')
+    const placeSignals = () => {
+      if (!setupFields) return
+      if (setupFields.querySelector('#new-ip')) {
+        setupFields.classList.add('tcpFields')
+        if (!setupFields.querySelector('.tcpRole')) {
+          const role = document.createElement('div')
+          role.className = 'tcpRole segment'
+          role.setAttribute('role', 'group')
+          role.setAttribute('aria-label', 'TCP 模式')
+          role.innerHTML = '<button type="button" data-role="client" aria-pressed="true" class="chosen">客户端（连接远端）</button>' +
+            '<button type="button" data-role="server" aria-pressed="false">服务端（本地监听）</button>'
+          setupFields.prepend(role)
+          const labels = setupFields.querySelectorAll('label')
+          if (labels[0]?.firstChild) labels[0].firstChild.textContent = '远端 IP'
+          if (labels[1]?.firstChild) labels[1].firstChild.textContent = '远端端口'
+          setupFields.insertAdjacentHTML('beforeend',
+            '<label style="--w:140px">本地 IP<select id="new-localIp"><option value="">自动</option></select></label>' +
+            '<label style="--w:78px">本地端口<input id="new-localPort" placeholder="自动" autocomplete="off"></label>')
+        }
+        return
+      }
+      setupFields.classList.remove('tcpFields')
+      if (!setupFields.querySelector('#new-serial') || setupFields.querySelector('.serialSignals')) return
+      const box = document.createElement('div')
+      box.className = 'serialSignals'
+      box.innerHTML = '<label class="signalFlag"><input type="checkbox" id="new-dtr">DTR</label>' +
+        '<label class="signalFlag"><input type="checkbox" id="new-rts">RTS</label>'
+      setupFields.append(box)
+    }
+    if (setupFields) new MutationObserver(placeSignals).observe(setupFields, { childList:true, subtree:true })
+    placeSignals()
   })
   await page.addStyleTag({ path: path.join(root, 'web/src/message-tools.css') })
   await page.evaluate(() => {
@@ -216,13 +275,57 @@ export async function compactReference(page) {
     })
 
     // The reference rebuilds the mode buttons whenever the editor changes.
+    paths.log = 'M4 3H20V21H4ZM8 8H16M8 12H16M8 16H13'
+    paths.library = 'M5 3H19V21L12 16L5 21Z'
     const request = document.querySelector('#request')
     const rawFirst = () => {
       const raw = request.querySelector('[data-mode="2"]')
       if (raw?.previousElementSibling) raw.parentElement.prepend(raw)
+      const convert = request.querySelector('#convert')
+      if (convert) {
+        const crc = request.querySelector('#crc')
+        if (!crc) convert.remove()
+        else {
+          if (convert.textContent !== 'HEX') convert.innerHTML = icon('swap') + 'HEX'
+          convert.disabled = crc.disabled
+          let group = crc.closest('.crcGroup')
+          if (!group) {
+            group = document.createElement('div')
+            group.className = 'crcGroup'
+            crc.before(group)
+            group.append(crc)
+            const drop = document.createElement('button')
+            drop.id = 'crcMenu'
+            drop.type = 'button'
+            drop.className = 'lite crcDrop'
+            drop.innerHTML = icon('down')
+            group.append(drop)
+          }
+          group.classList.toggle('active', crc.getAttribute('aria-pressed') === 'true')
+          const drop = group.querySelector('#crcMenu')
+          if (drop) drop.disabled = crc.disabled
+        }
+      }
     }
-    new MutationObserver(rawFirst).observe(request, { childList:true })
+    const rawObserver = new MutationObserver(() => {
+      rawObserver.disconnect()
+      rawFirst()
+      rawObserver.observe(request, { childList:true, subtree:true, attributes:true, attributeFilter:['aria-pressed','disabled'] })
+    })
     rawFirst()
+    rawObserver.observe(request, { childList:true, subtree:true, attributes:true, attributeFilter:['aria-pressed','disabled'] })
+    const framesFirst = () => {
+      const frames = document.querySelector('#streamTools #frames')
+      if (frames?.previousElementSibling) frames.parentElement.prepend(frames)
+      if (!document.querySelector('#logFormat')) {
+        const formatBtn = document.createElement('button')
+        formatBtn.id = 'logFormat'
+        formatBtn.className = 'lite'
+        formatBtn.innerHTML = icon('swap') + 'HEX'
+        document.querySelector('#streamTools #compare')?.before(formatBtn)
+      }
+    }
+    framesFirst()
 
     const totals = document.querySelector('#metrics')
     const tools = document.querySelector('#streamTools')
@@ -243,8 +346,10 @@ export async function compactReference(page) {
     const moveTitle = () => {
       const title = totals.querySelector('h2')
       if (!title) return
-      tools.querySelector('h2')?.remove()
-      tools.prepend(title)
+      const state = title.querySelector('.lastState')
+      title.remove()
+      tools.querySelector('.lastState')?.remove()
+      if (state) tools.querySelector('.segment')?.after(state)
     }
     new MutationObserver(moveTitle).observe(totals, {childList:true})
     moveTitle()
@@ -274,10 +379,17 @@ export async function compactReference(page) {
     new MutationObserver(placeResult).observe(head,{childList:true})
     placeResult()
 
+    const settings = document.querySelector('#settings')
+    if (settings && !settings.querySelector('#autoConnect')) {
+      const check = document.createElement('label')
+      check.className = 'settingCheck'
+      check.innerHTML = '<input id="autoConnect" type="checkbox" checked>创建会话时自动连接'
+      settings.append(check)
+    }
     const library = document.createElement('button')
     library.id = 'toggleLibrary'
     library.className = 'icon'
-    library.innerHTML = icon('unfold')
+    library.innerHTML = icon('library')
     document.querySelector('#sim').before(library)
     const side = document.querySelector('#rail .side')
     const heading = side.querySelector('span')

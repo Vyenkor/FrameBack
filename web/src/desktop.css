@@ -50,7 +50,7 @@ header,.brand{-webkit-app-region:drag;app-region:drag;user-select:none}
 
 /* Leave text selection to editors and copyable troubleshooting data. */
 body{user-select:none}
-input,textarea,#console,#preview,#matrix,.wire code,.regCard,.bad,#records .row[data-row]{user-select:text}
+input,textarea,#console,#preview,#rawHexPreview,#matrix,.wire code,.regCard,.bad,#records .row[data-row]{user-select:text}
 #records button,select{user-select:none}
 
 /* Keep the sidebar origin at 8px as the caption height changes. */
@@ -63,3 +63,5 @@ body{--caption-height:44px}
 
 /* Both transaction filters use the native select across the header label. */
 #head .functionFilter select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#settings label.settingCheck{display:flex;align-items:center;gap:8px;cursor:pointer;color:#222225;user-select:none}
+#settings label.settingCheck input[type=checkbox]{width:15px;height:15px;margin:0;padding:0;border-radius:4px;accent-color:var(--blue);cursor:pointer;flex:none}

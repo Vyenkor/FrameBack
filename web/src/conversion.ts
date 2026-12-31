@@ -1,5 +1,17 @@
-export const formats = ['HEX', 'ASCII', '十进制', '二进制'] as const
+export const formats = ['HEX', 'ASCII', '二进制', '十进制'] as const
 export type ConversionFormat = typeof formats[number]
+
+export function nextFormat(current: ConversionFormat): ConversionFormat {
+  return formats[(formats.indexOf(current) + 1) % formats.length]
+}
+
+export function isFormatEmpty(format: ConversionFormat, text: string): boolean {
+  return format === 'ASCII' ? text.length === 0 : !text.trim()
+}
+
+export function bytesToHex(bytes: readonly number[]): string {
+  return bytes.map(value => value.toString(16).toUpperCase().padStart(2, '0')).join(' ')
+}
 
 export function parseHex(text: string): string {
   if (!text.trim()) throw new Error('请输入十六进制报文')
@@ -26,6 +38,7 @@ export function decodeFormat(format: ConversionFormat, text: string): number[] {
     return hex.split(' ').map(byte => Number.parseInt(byte, 16))
   }
   if (format === 'ASCII') {
+    if (!text.length) throw new Error('请输入 ASCII 报文')
     const bytes: number[] = []
     for (let index = 0; index < text.length; index++) {
       if (text[index] === '\\') {
@@ -43,6 +56,7 @@ export function decodeFormat(format: ConversionFormat, text: string): number[] {
     return bytes
   }
 
+  if (!text.trim()) throw new Error(format === '十进制' ? '请输入十进制报文' : '请输入二进制报文')
   const parts = text.trim().split(/\s+/)
   if (format === '十进制') {
     if (parts.some(value => !/^\d+$/.test(value) || Number(value) > 255))
@@ -54,10 +68,27 @@ export function decodeFormat(format: ConversionFormat, text: string): number[] {
   return parts.join('').match(/.{8}/g)!.map(value => Number.parseInt(value, 2))
 }
 
+export function encodeFormat(bytes: readonly number[], format: ConversionFormat): string {
+  if (format === 'HEX') return bytesToHex(bytes)
+  if (format === 'ASCII') {
+    return bytes.map(value => value === 92 ? '\\\\' : value >= 32 && value <= 126
+      ? String.fromCharCode(value)
+      : '\\x' + value.toString(16).toUpperCase().padStart(2, '0')).join('')
+  }
+  if (format === '二进制') return bytes.map(value => value.toString(2).padStart(8, '0')).join(' ')
+  return bytes.join(' ')
+}
+
+export function formatHexAs(hex: string, format: ConversionFormat): string {
+  if (!hex || format === 'HEX') return hex
+  return encodeFormat(hex.split(' ').map(byte => Number.parseInt(byte, 16)), format)
+}
+
 export function formatBytes(bytes: readonly number[]): [string, string, string, string] {
-  const hex = bytes.map(value => value.toString(16).toUpperCase().padStart(2, '0')).join(' ')
-  const ascii = bytes.map(value => value === 92 ? '\\\\' : value >= 32 && value <= 126
-    ? String.fromCharCode(value)
-    : '\\x' + value.toString(16).toUpperCase().padStart(2, '0')).join('')
-  return [hex, ascii, bytes.join(' '), bytes.map(value => value.toString(2).padStart(8, '0')).join(' ')]
+  return [
+    encodeFormat(bytes, 'HEX'),
+    encodeFormat(bytes, 'ASCII'),
+    encodeFormat(bytes, '十进制'),
+    encodeFormat(bytes, '二进制'),
+  ]
 }

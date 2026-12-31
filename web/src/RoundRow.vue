@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Session } from './model'
+import type { ConversionFormat } from './conversion'
 import { code, fnName, locationText, formats, registers, size, direction, type Round } from './transactions'
 import Icon from './Icon.vue'
 import WireBytes from './WireBytes.vue'
-const props = defineProps<{s:Session,t:Round}>()
+const props = defineProps<{s:Session,t:Round,format?:ConversionFormat}>()
 defineEmits<{reuse:[hex:string]}>()
 const bad = computed(()=>['异常','超时','失败'].includes(props.t.state))
 const values = computed(()=>props.t.open?registers(props.t,props.s.protocol==='TCP'):[])
@@ -28,7 +29,7 @@ function navigate(e:KeyboardEvent) {
         <template v-if="row.hex">
           <div class="wire" :data-row="i" @dblclick="$emit('reuse',row.hex)">
             <span class="kind" :class="direction(row)"><Icon :name="row.type==='tx'?'TX':'RX'"/>{{ row.type==='tx'?'请求':'响应' }}</span>
-            <code><WireBytes :hex="row.hex" :tcp="s.protocol==='TCP'"/></code><small>{{ size(row) }} 字节</small>
+            <code><WireBytes :hex="row.hex" :tcp="s.protocol==='TCP'" :format="format"/></code><small>{{ size(row) }} 字节</small>
           </div><div v-if="row.note" class="bad">{{ row.note }}</div>
         </template>
         <span v-else class="bad">{{ row.note||direction(row) }}</span>

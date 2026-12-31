@@ -168,6 +168,9 @@ public sealed class BridgeTests : IAsyncLifetime
             return new(bytes.Length);
         }
 
+        public readonly List<(bool Dtr, bool Rts)> Signals = [];
+        public void SetSignals(bool dtr, bool rts) => Signals.Add((dtr, rts));
+
         public void Dispose()
         {
             Disposed = true;
@@ -191,6 +194,8 @@ public sealed class BridgeTests : IAsyncLifetime
         {
             Assert.Equal("RTU", endpoint.Protocol);
             Assert.Equal("COM3", endpoint.Serial);
+            Assert.True(endpoint.Dtr);
+            Assert.False(endpoint.Rts);
             return Task.FromResult(new Link(wire, tcp: false, publish, 3000));
         });
 
@@ -217,7 +222,7 @@ public sealed class BridgeTests : IAsyncLifetime
         var rtuEndpoint = new
         {
             protocol = "RTU", ip = "", port = 0,
-            serial = "COM3", speed = 9600, bits = 8, parity = "无", stop = 1
+            serial = "COM3", speed = 9600, bits = 8, parity = "无", stop = 1, dtr = true, rts = false
         };
         await SendCmd(new { id = 1, action = "create", protocol = "RTU", session = "rtu1" });
         var generation = await SendCmd(new { id = 2, action = "open", session = "rtu1", endpoint = rtuEndpoint });
@@ -250,7 +255,46 @@ public sealed class BridgeTests : IAsyncLifetime
         Assert.Equal("01 03 00 00 00 02 C4 0B", restoredDraft.GetProperty("hex").GetString());
         Assert.Single(wire.Written);
 
-        await SendCmd(new { id = 9, action = "closeSession", session = "rtu1" });
+        await SendCmd(new { id = 9, action = "signals", session = "rtu1", generation = 2, dtr = false, rts = true });
+        Assert.Equal([(false, true)], wire.Signals);
+
+        await SendCmd(new { id = 10, action = "closeSession", session = "rtu1" });
         Assert.True(wire.Disposed);
+    }
+
+    [Fact]
+    public async Task BridgeEnumeratesLocalIpsReturnsLinkInfoAndRoutesTcpServerSend()
+    {
+        var ips = await Call(new { id = 1, action = "localIps" });
+        Assert.Contains("127.0.0.1", ips.EnumerateArray().Select(e => e.GetString()));
+
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        await Call(new { id = 2, action = "create", protocol = "TCP", session = "srv1" });
+        var serverEp = new
+        {
+            protocol = "TCP", role = "server", ip = "", port = 0, localIp = "127.0.0.1", localPort = port,
+            serial = "", speed = 9600, bits = 8, parity = "无", stop = 1
+        };
+        var gen = await Call(new { id = 3, action = "open", session = "srv1", endpoint = serverEp });
+        var info = await Call(new { id = 4, action = "linkInfo", session = "srv1", generation = gen.GetInt64() });
+        Assert.Equal($"127.0.0.1:{port}", info.GetProperty("local").GetString());
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port);
+        var peersEv = await Event("peers", "srv1", gen.GetInt32());
+        var peerId = peersEv.GetProperty("peers")[0].GetProperty("id").GetString();
+        Assert.False(string.IsNullOrEmpty(peerId));
+
+        await Call(new { id = 5, action = "preview", session = "srv1", kind = "raw", version = 1, text = "48 49" });
+        await Call(new { id = 6, action = "send", session = "srv1", generation = gen.GetInt64(), version = 1, text = "48 49", target = peerId });
+        var buf = new byte[8];
+        var read = await client.GetStream().ReadAsync(buf).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(new byte[] { 0x48, 0x49 }, buf[..read]);
+
+        await Call(new { id = 7, action = "closeSession", session = "srv1" });
     }
 }

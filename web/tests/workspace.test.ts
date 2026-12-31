@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import { reactive } from 'vue'
 import type { Call } from '../src/bridge'
-import { newSession, parameters } from '../src/model'
+import { newSession, parameters, validate, endpoint } from '../src/model'
 import { Workspace, home, tabName, tabStatus } from '../src/workspace'
 import { newTerminal, promptFor, submitCommand, browseHistory, receiveTerminal, clearConsole, interrupt } from '../src/terminal'
 import { SessionHistory, sameProfile, historyDetail } from '../src/history'
@@ -14,7 +14,7 @@ const command = (async () => undefined) as Call
 
 describe('confirmed Graphite reference', () => {
   it('keeps baud rate in the profile but only shows protocol in device history', () => {
-    expect(historyDetail({mode:'RTU',serial:'COM3',speed:'115200',bits:'8',parity:'无',stop:'1'})).toBe('RTU')
+    expect(historyDetail({mode:'RTU',serial:'COM3',speed:'115200',bits:'8',parity:'无',stop:'1',dtr:false,rts:false})).toBe('RTU')
     expect(historyDetail({mode:'TCP',ip:'127.0.0.1',port:'502'})).toBe('TCP')
   })
   const reference = '../Agent/Codex/FrameBack-Graphite.html'
@@ -27,8 +27,14 @@ describe('confirmed Graphite reference', () => {
   it.skipIf(!lab)('matches the reference path for each product icon', () => {
     const source = lab.match(/const paths=\{([\s\S]*?)\r?\n\}/)![1] + ',home:' + lab.match(/paths\.home=('[^']+')/)![1]
     for (const [,name,d] of source.matchAll(/(\w+):'([^']+)'/g)) {
-      if (name !== 'lab') expect(paths[name as keyof typeof paths], name).toBe(d)
+      if (name !== 'lab' && name !== 'log') expect(paths[name as keyof typeof paths], name).toBe(d)
     }
+    expect(paths.log).toBe('M4 3H20V21H4ZM8 8H16M8 12H16M8 16H13')
+    expect(paths.log).not.toBe(paths.cmd)
+    expect(paths.library).toBe('M5 3H19V21L12 16L5 21Z')
+    expect(paths.library).not.toBe(paths.fold)
+    expect(paths.library).not.toBe(paths.unfold)
+    expect(paths.library).not.toBe(paths.log)
     expect('lab' in paths).toBe(false)
     const facets = JSON.parse(lab.match(/const facets=(.*)/)![1])
     const icon = fs.readFileSync('src/Icon.vue', 'utf8')
@@ -57,6 +63,21 @@ it('persists only valid connection fields, keeps 30, and reuses live profiles', 
   expect(saved).not.toMatch(/AA BB|do not store|generation/)
   const restored = new SessionHistory(storage)
   expect(restored.rows).toEqual(list.rows)
+  const rtu = newSession('r', 'RTU', { ...parameters(), serial: 'COM3', dtr: true, rts: false })
+  list.record(rtu)
+  expect(list.rows[0]).toMatchObject({ mode: 'RTU', serial: 'COM3', dtr: true, rts: false })
+  const legacy = new SessionHistory({
+    getItem: () => JSON.stringify([{ mode: 'RTU', serial: 'COM4', speed: '9600', bits: '8', parity: '无', stop: '1', opened: 1 }]),
+    setItem: () => {},
+  })
+  expect(legacy.rows[0]).toMatchObject({ mode: 'RTU', serial: 'COM4', dtr: false, rts: false })
+  const tcpSrv = newSession('srv', 'TCP', { ...parameters(), role: 'server', localIp: '127.0.0.1', localPort: '5020' })
+  expect(validate('TCP', tcpSrv.params)).toBeNull()
+  expect(endpoint(tcpSrv)).toBe('监听 127.0.0.1:5020')
+  expect(validate('TCP', { ...parameters(), role: 'server', localPort: '' })).toEqual({ key: 'localPort', message: '本地端口范围为 1 至 65535' })
+  expect(validate('TCP', { ...parameters(), role: 'client', localIp: 'bad' })).toEqual({ key: 'localIp', message: '请输入有效的本地 IPv4 地址' })
+  list.record(tcpSrv)
+  expect(list.rows[0]).toMatchObject({ mode: 'TCP', role: 'server', localIp: '127.0.0.1', localPort: '5020' })
   expect(sameProfile(t,restored.rows[0])).toBe(true)
   t.cwd='D:\\elsewhere'
   expect(sameProfile(t,restored.rows[0])).toBe(false)
@@ -98,7 +119,7 @@ describe('tabs own views, sessions own resources', () => {
     w.remove('a')
     expect(w.sessions).toEqual([])
     expect(w.history.rows).toHaveLength(1)
-    expect(w.history.rows[0]).toEqual({mode:'TCP',ip:'192.168.1.20',port:'502',opened:expect.any(Number)})
+    expect(w.history.rows[0]).toEqual({mode:'TCP',role:'client',ip:'192.168.1.20',port:'502',localIp:'',localPort:'',opened:expect.any(Number)})
     expect(w.active.protocol).toBe('home')
   })
   it('never duplicates a session, keeps MRU order and wraps arrow navigation', () => {

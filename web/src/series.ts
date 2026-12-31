@@ -31,7 +31,9 @@ export function seriesText(s: Session): string {
 }
 
 export function seriesIssue(s: Session, ms: number, times: number) {
-  if (!s.generation || s.closed || s.disconnecting) return s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
+  const server = s.protocol === 'TCP' && s.params.role === 'server'
+  if (!s.generation || s.closed || s.disconnecting) return server ? '请先启动监听' : s.protocol === 'TCP' ? '请先连接' : '请先打开串口'
+  if (server && !s.peers.length) return '等待客户端连接'
   if (locked(s)) return '等待回复'
   if (s.validating) return '正在校验报文'
   if (!s.preview?.length || s.error) return s.assisted ? '请修正辅助组帧参数' : s.error || '请输入十六进制报文'
@@ -62,8 +64,9 @@ export function beginSeries(s: Session, interval: number, total: number, submit:
 
 function tick(s: Session, job: Series, submit: () => void) {
   if (s.series !== job || job.phase !== 'running') return
+  const server = s.protocol === 'TCP' && s.params.role === 'server'
   if (s.closed || s.generation !== job.generation || s.disconnecting || s.busy ||
-      s.validating || s.error || !s.preview?.length) { stopSeries(s); return }
+      (server && !s.peers.length) || s.validating || s.error || !s.preview?.length) { stopSeries(s); return }
   job.scheduled = undefined
   job.pending = true
   job.written = false
@@ -78,13 +81,13 @@ export function recordSeriesWrite(s: Session, hex: string) {
   job.sent++
 }
 
-export async function finishRound(s: Session, validated: Promise<void>, submit: () => void) {
+export async function finishRound(s: Session, validated: Promise<void>, submit: () => void, serverWrite = false) {
   const job = s.series
   if (!job?.pending) return
   job.pending = false
   if (job.phase !== 'running') return
   if (s.result === 'failed' || !job.written) { stopSeries(s, 'failed'); return }
-  if (s.result === 'reply') job.ok++
+  if (s.result === 'reply' || s.result === 'sent' || serverWrite) job.ok++
   else if (s.result === 'exception') job.exceptions++
   else if (s.result === 'timeout') job.timeouts++
   else { stopSeries(s); return }

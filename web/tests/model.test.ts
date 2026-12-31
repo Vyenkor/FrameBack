@@ -164,4 +164,21 @@ describe('preview ordering and send gate', () => {
     ctl.receive(s, 8, incoming)
     expect(s.resultNote).toBe('')
   })
+  it('does not show a reply reminder on TCP server assisted write completion', () => {
+    const s = newSession('srv', 'TCP', { ...parameters(), role: 'server', localIp: '127.0.0.1', localPort: '5020' })
+    s.generation = 2
+    s.assisted = s.write = true
+    const ctl = new Controller((async () => raw('00')) as Call)
+    ctl.receive(s, 2, {
+      type: 'tx',
+      time: '13:11:42.001',
+      hex: '00 01 00 00 00 06 01 06 00 00 00 02',
+      note: '',
+      status: 'sent',
+      peer: '127.0.0.1:50000'
+    })
+    expect(s.result).toBe('sent')
+    expect(s.resultNote).toBe('')
+    expect(s.rounds[0].state).toBe('正常')
+  })
 })
