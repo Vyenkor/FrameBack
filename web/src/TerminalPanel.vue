@@ -66,7 +66,7 @@ async function key(e: KeyboardEvent) {
       <b id="prompt" class="mono" :title="s.cwd" :aria-label="s.cwd">{{ promptFor(s.protocol, s.cwd) }}</b>
       <input id="command" ref="input" v-model="s.line" class="mono" autocomplete="off" spellcheck="false"
         aria-label="命令" placeholder="输入命令" :disabled="s.exited" @input="edit" @keydown="key">
-      <button v-if="s.running" class="primary" type="button" aria-label="停止终端" data-tip="停止终端"
+      <button v-if="s.running" class="primary" type="button" aria-label="中断命令" data-tip="中断命令"
         @click="interrupt(s, call)"><Icon name="stop" /></button>
       <button v-else class="primary" :disabled="s.exited" aria-label="提交命令" data-tip="提交命令"><Icon name="send" /></button>
     </form>

@@ -191,10 +191,69 @@ public sealed class TerminalTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("PowerShell", "interrupt")]
+    [InlineData("PowerShell")]
+    [InlineData("CMD")]
+    public async Task InterruptStopsOnlyTheRunningCommandAndTheShellAcceptsInput(string protocol)
+    {
+        await Call("create", protocol: protocol);
+        await Call("command", text: "ping -n 30 127.0.0.1");
+        var progress = await Next();
+        Assert.Equal("output", progress.Type);
+        Assert.NotEmpty(progress.Text);
+
+        await Call("interrupt");
+        while (true)
+        {
+            var (type, _, _) = await Next();
+            if (type == "done") break;
+            Assert.Equal("output", type);
+        }
+        Assert.Equal("OK", (await Run("echo OK")).Output.Trim());
+    }
+
+    [Fact]
+    public async Task InProcessCommandReportsFailedInterruptInsteadOfSilentSuccess()
+    {
+        await Call("create", protocol: "PowerShell");
+        await Call("command", text: "Start-Sleep -Seconds 30");
+        await Call("interrupt", error: "无法中断该命令，命令仍在运行");
+    }
+
+    [Fact]
+    public async Task InterruptDoesNotKillBackgroundProcessesStartedByEarlierCommands()
+    {
+        await Call("create", protocol: "PowerShell");
+        const string startBackground = "$p = Start-Process -PassThru powershell -ArgumentList " +
+            "'-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 30'; echo $p.Id";
+        var started = await Run(startBackground);
+        using var background = Process.GetProcessById(int.Parse(started.Output.Trim()));
+        Assert.False(background.HasExited);
+
+        try
+        {
+            await Call("command", text: "ping -n 30 127.0.0.1");
+            var progress = await Next();
+            Assert.Equal("output", progress.Type);
+            Assert.NotEmpty(progress.Text);
+            await Call("interrupt");
+            while (true)
+            {
+                var (type, _, _) = await Next();
+                if (type == "done") break;
+                Assert.Equal("output", type);
+            }
+            Assert.False(background.HasExited);
+            Assert.Equal("OK", (await Run("echo OK")).Output.Trim());
+        }
+        finally
+        {
+            if (!background.HasExited) background.Kill(entireProcessTree: true);
+        }
+    }
+
+    [Theory]
     [InlineData("PowerShell", "closeSession")]
     [InlineData("PowerShell", "dispose")]
-    [InlineData("CMD", "interrupt")]
     [InlineData("CMD", "closeSession")]
     [InlineData("CMD", "dispose")]
     public async Task OutputArrivesWhileBusyAndShutdownReapsShellOrChild(string protocol, string action)
@@ -217,13 +276,6 @@ public sealed class TerminalTests : IAsyncLifetime
         await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True(process.HasExited);
-        if (action == "interrupt")
-        {
-            var exit = await Next();
-            Assert.Equal("exit", exit.Type);
-            Assert.Equal("终端已停止", exit.Text);
-            await Call("command", text: "echo no", error: "终端已退出");
-        }
         Assert.False(_events.Reader.TryPeek(out _));
     }
 

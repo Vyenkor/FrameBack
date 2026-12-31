@@ -42,6 +42,58 @@ internal sealed class ShellProcess : IDisposable
 
     public void Stop() => _job.Dispose();
 
+    public IReadOnlySet<int> CaptureProcessIds() => new HashSet<int>(ProcessIds());
+
+    // Redirected shells cannot receive console Ctrl+C events. Ending the
+    // command's descendant processes returns control to the persistent shell.
+    public int Interrupt(IReadOnlySet<int>? beforeCommand)
+    {
+        var stopped = 0;
+        foreach (var id in ProcessIds())
+        {
+            if (id == Process.Id || beforeCommand?.Contains(id) == true) continue;
+            try
+            {
+                using var descendant = Process.GetProcessById(id);
+                descendant.Kill(entireProcessTree: true);
+                stopped++;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
+                or Win32Exception or NotSupportedException) { }
+        }
+        return stopped;
+    }
+
+    private int[] ProcessIds()
+    {
+        const int basicProcessIdList = 3;
+        var capacity = 16;
+        while (true)
+        {
+            var size = checked(2 * sizeof(uint) + capacity * nint.Size);
+            var buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (!QueryInformationJobObject(_job, basicProcessIdList, buffer, (uint)size, out _))
+                    throw new Win32Exception();
+                var assigned = Marshal.ReadInt32(buffer);
+                var copied = Marshal.ReadInt32(buffer, sizeof(uint));
+                if (assigned <= copied)
+                {
+                    var ids = new int[copied];
+                    for (var i = 0; i < copied; i++)
+                        ids[i] = checked((int)Marshal.ReadIntPtr(buffer, 2 * sizeof(uint) + i * nint.Size));
+                    return ids;
+                }
+                capacity = assigned;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+    }
+
     public void Dispose()
     {
         Stop();
@@ -153,6 +205,8 @@ internal sealed class ShellProcess : IDisposable
     private static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref JobLimits limits, int size);
     [DllImport(Kernel, SetLastError = true)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, nint process);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, nint info, uint length, out uint returned);
     [DllImport(Kernel, SetLastError = true)]
     private static extern bool InitializeProcThreadAttributeList(nint list, int count, int flags, ref nint size);
     [DllImport(Kernel, SetLastError = true)]
