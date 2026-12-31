@@ -212,6 +212,14 @@ public sealed class TerminalTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task InProcessCommandReportsFailedInterruptInsteadOfSilentSuccess()
+    {
+        await Call("create", protocol: "PowerShell");
+        await Call("command", text: "Start-Sleep -Seconds 30");
+        await Call("interrupt", error: "无法中断该命令，命令仍在运行");
+    }
+
+    [Fact]
     public async Task InterruptDoesNotKillBackgroundProcessesStartedByEarlierCommands()
     {
         await Call("create", protocol: "PowerShell");

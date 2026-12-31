@@ -107,9 +107,11 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             beforeCommand = _beforeCommand;
         }
 
+        if (beforeCommand is null) throw new InvalidOperationException("无法确认命令进程，中断已取消");
+
         // The first Ctrl+C can arrive while the shell is still spawning the
         // command's executable. Briefly retry instead of missing that process.
-        for (var attempt = 0; attempt < 10; attempt++)
+        for (var attempt = 0; attempt < 20; attempt++)
         {
             if (_exited || _stop.IsCancellationRequested) throw new InvalidOperationException("终端已退出");
             if (Volatile.Read(ref _running) == 0) return;
@@ -123,6 +125,8 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             if (stopped != 0) return;
             await Task.Delay(50).ConfigureAwait(false);
         }
+        if (Volatile.Read(ref _running) != 0)
+            throw new InvalidOperationException("无法中断该命令，命令仍在运行");
     }
 
     private ShellProcess Launch()
