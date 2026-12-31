@@ -7,7 +7,7 @@ using Xunit;
 
 namespace FrameBack.Bridge.Tests;
 
-public sealed class TerminalTests : IAsyncLifetime
+public sealed partial class TerminalTests : IAsyncLifetime
 {
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern uint GetOEMCP();
@@ -286,6 +286,39 @@ public sealed class TerminalTests : IAsyncLifetime
             Assert.False(child.HasExited);
             await Call("closeSession");
             await Task.WhenAll(parent.WaitForExitAsync(), child.WaitForExitAsync()).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task InterruptReapsWaitedPowerShellChildBeforeAcceptingAnotherCommand()
+    {
+        await Call("create", protocol: "PowerShell");
+        var root = (await Run("$PID")).Output.Trim();
+        var previous = await Run("(Start-Process ping.exe -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru).Id");
+        using var background = Process.GetProcessById(int.Parse(previous.Output.Trim()));
+
+        // A stopped Start-Process -Wait pipeline can leave its process alive.
+        // Have the waited child report its own ID before interrupting it.
+        var name = "FBWait" + Guid.NewGuid().ToString("N");
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        var file = Path.GetTempFileName();
+        try
+        {
+            var script = $$"""
+                [IO.File]::WriteAllText('{{file.Replace("'", "''")}}', [string]$PID)
+                $null = [Threading.EventWaitHandle]::OpenExisting('{{name}}').Set()
+                Start-Sleep 30
+                """;
+            var args = "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            await Call("command", text: $"Start-Process powershell.exe -ArgumentList '{args}' -WindowStyle Hidden -Wait; echo AFTER");
+            Assert.True(await Task.Run(() => ready.WaitOne(TimeSpan.FromSeconds(10))));
+            using var waited = Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(file)));
+            Assert.False(waited.HasExited);
+            await InterruptAndWait();
+            Assert.True(waited.HasExited);
+            Assert.False(background.HasExited);
+            Assert.Equal(root, (await Run("$PID")).Output.Trim());
         }
         finally { File.Delete(file); }
     }

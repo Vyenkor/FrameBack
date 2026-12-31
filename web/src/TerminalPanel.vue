@@ -9,6 +9,14 @@ const props = defineProps<{ s: TerminalSession, call: Call }>()
 const s = props.s
 const log = ref<HTMLElement>()
 const input = ref<HTMLInputElement>()
+const pasteRejected = ref(false)
+watch(() => s.line, () => { pasteRejected.value = false })
+function paste(e: ClipboardEvent) {
+  // A single-line input would flatten line breaks before v-model sees them.
+  const text = e.clipboardData?.getData('text/plain') ?? ''
+  pasteRejected.value = /[\r\n\0\u001a\u0085\u2028\u2029]/.test(text)
+  if (pasteRejected.value) e.preventDefault()
+}
 function track() {
   const el = log.value!
   s.scroll = el.scrollTop
@@ -69,10 +77,11 @@ function copyOrInterrupt(e: KeyboardEvent) {
       v-for="(entry, index) in s.entries" :key="s.cleared + '-' + index"><b
         v-if="entry.command" :title="entry.cwd">{{ promptFor(s.protocol, entry.cwd) }}</b>{{ (entry.command ? ' ' + entry.command + '\n' : '') + entry.output + (index < s.entries.length - 1 ? '\n' : '') }}</template></div>
     <div v-if="s.linkError" role="alert" class="bad">{{ s.linkError }}</div>
+    <div v-if="pasteRejected" role="alert" class="bad">未粘贴，请一次输入一行命令</div>
     <form id="commandForm" @submit.prevent="enter">
       <b id="prompt" class="mono" :title="s.cwd" :aria-label="s.cwd">{{ promptFor(s.protocol, s.cwd) }}</b>
       <input id="command" ref="input" v-model="s.line" class="mono" autocomplete="off" spellcheck="false"
-        aria-label="命令" placeholder="输入命令" :disabled="s.exited" @input="edit" @keydown="key">
+        aria-label="命令" placeholder="输入命令" :disabled="s.exited" @input="edit" @paste="paste" @keydown="key">
       <button v-if="s.running" class="primary" type="button" aria-label="中断命令" data-tip="中断命令 (Ctrl+C)"
         :disabled="s.interrupting"
         @click="stopCommand"><Icon name="stop" /></button>

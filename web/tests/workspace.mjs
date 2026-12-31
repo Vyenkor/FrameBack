@@ -250,6 +250,18 @@ try {
   await p.evaluate(()=>getSelection().removeAllRanges())
   await issue('$PWD.Path',shortDir)
   await p.fill('#command','保留草稿')
+  const paste = text => p.locator('#command').evaluate((input, text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    return input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true, bubbles: true }))
+  }, text)
+  for (const separator of ['\r', '\n', '\r\n', '\0', '\u001a', '\u0085', '\u2028', '\u2029']) {
+    assert.equal(await paste('echo A' + separator + 'echo B'), false)
+    assert.equal(await p.inputValue('#command'),'保留草稿')
+  }
+  assert.match(await p.innerText('#terminal [role=alert]'), /一行/)
+  assert.equal(await paste('echo OK'), true)
+  assert.equal(await p.locator('#terminal [role=alert]').count(), 0)
   await p.press('#command','ArrowUp')
   assert.equal(await p.inputValue('#command'),'$PWD.Path')
   await p.press('#command','ArrowDown')

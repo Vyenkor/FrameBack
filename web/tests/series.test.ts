@@ -49,6 +49,36 @@ describe('bounded, non-overlapping scheduled sends', () => {
     }
     if (change === 'broadcast') expect(written()[0]).toMatchObject({ target:'all', targetIds:['a','b'] })
   })
+  it.each(['first', 'last'])('keeps a failed broadcast result when the failed peer reports %s', async order => {
+    const { s, ctl, written } = setup()
+    s.params.role = 'server'
+    const a = { id: 'a', address: '127.0.0.1:3001' }, b = { id: 'b', address: '127.0.0.1:3002' }
+    s.peers = [a,b]
+    s.targetPeer = 'all'
+    const failed: LinkEvent = { type: 'failed', status: 'failed', time: '', hex: '', peer: a.address, note: '发送至 ' + a.address + ' 失败' }
+    const sent: LinkEvent = { type: 'tx', status: 'sent', time: '', hex: body, peer: b.address, note: '' }
+    const rows = order === 'first' ? [failed, sent] : [sent, failed]
+    expect(ctl.startSeries(s,100,3)).toBe(true)
+    for (const row of rows) ctl.receive(s,7,row)
+    expect(s.result).toBe('failed')
+    expect(s.resultNote).toBe(failed.note)
+    ctl.receive(s,7,{type:'peers',peers:[b],time:'',status:'',hex:'',note:''})
+    await vi.advanceTimersByTimeAsync(500)
+    expect(s.result).toBe('failed')
+    expect(s.resultNote).toBe(failed.note)
+    expect(s.rows).toEqual(rows)
+    expect(s.rounds.map(r => r.state)).toEqual(order === 'first' ? ['失败','正常'] : ['正常','失败'])
+    expect(s.series).toMatchObject({ phase: 'failed', sent: 1, ok: 0 })
+    expect(written()).toHaveLength(1)
+
+    s.targetPeer = b.id
+    const next = ctl.send(s)
+    ctl.receive(s,7,sent)
+    await next
+    expect(s.result).toBe('sent')
+    expect(s.resultNote).toBe('')
+    expect(written()).toHaveLength(2)
+  })
   it.each([[99,1],[60001,1],[500,0],[500,1001],[100.5,3],[400,1.5],[NaN,1]])('rejects %s ms, %s rounds', (ms,times) => {
     const {s,ctl,written} = setup()
     expect(seriesIssue(s,ms,times)).not.toBe('')

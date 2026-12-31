@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { LinkEvent } from './bridge'
 import { bytesToHex, decodeFormat, formatHexAs, nextFormat } from './conversion'
-import type { Session } from './model'
+import { isServer, type Session } from './model'
 import { hideHint } from './ui'
 import { getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
@@ -58,7 +58,7 @@ const raw = computed(()=>state.raw || state.comparing)
 const filtered = computed(()=>!!(state.search || (raw.value ? state.filters.some(Boolean) : state.fc || state.outcome)))
 const metricsLabel = computed(() => state.metricsOpen ? '收起通讯统计' : '展开通讯统计')
 const stats = computed(()=>metrics(s.rounds))
-const last = computed(()=>s.rounds.at(-1)?.state)
+const last = computed(() => isServer(s) && s.result === 'failed' ? '失败' : s.rounds.at(-1)?.state)
 const counters = computed<[string,string|number,string?][]>(()=>[
   ['事务',stats.value.total],['成功率',stats.value.rate],['平均耗时',stats.value.avg],
   ['正常',stats.value.ok,'green'],['异常',stats.value.errors,'red'],['超时',stats.value.timeout,'amber']

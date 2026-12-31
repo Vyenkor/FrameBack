@@ -83,8 +83,8 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         {
             if (_running != null) throw new InvalidOperationException("命令正在运行");
             child = _child ?? throw new InvalidOperationException("终端已退出");
-            try { if (!_powershell) child.IsolateCmd(); }
-            catch (Win32Exception ex) { throw new IOException("无法隔离 CMD 命令，未执行", ex); }
+            try { child.IsolateCommand(); }
+            catch (Win32Exception ex) { throw new IOException($"无法隔离 {protocol} 命令，未执行", ex); }
             command = _running = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         try { await child.Input.WriteAsync(bytes).ConfigureAwait(false); }
@@ -126,7 +126,7 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         var system = Environment.SystemDirectory;
         if (_powershell)
         {
-            // One runspace, one submitted line at a time. Dot-sourcing preserves
+            // One persistent user runspace. Dot-sourcing preserves
             // shell variables, functions and location. No user text is placed on
             // the process command line or interpolated into the bootstrap.
             var script = $$"""
@@ -139,8 +139,8 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                 $writer.AutoFlush = $true
                 [Console]::SetOut($writer)
                 [Console]::SetError($writer)
-                # The controller waits outside the user runspace. Stopping its
-                # pipeline cancels the entire line, including subsequent statements.
+                # The controller waits outside the user runspace so it can stop
+                # the active pipeline before any subsequent statements run.
                 $signal = [Threading.EventWaitHandle]::OpenExisting('{{_marker}}')
                 $rs = [RunspaceFactory]::CreateRunspace($Host)
                 $rs.Open()
@@ -150,18 +150,23 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                 $wrapper = @'
                 $global:__framebackDone = $false
                 try {
-                    . ([ScriptBlock]::Create($args[0])) *>&1 | ForEach-Object {
-                        if ($_ -is [Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ }
-                    } | Out-Default
+                    # Give top-level break and continue a loop target so they reach the completion flag.
+                    do {
+                        . ([ScriptBlock]::Create($args[0])) *>&1 | ForEach-Object {
+                            if ($_ -is [Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ }
+                        } | Out-Default
+                    } while ($false)
                 }
                 catch { [Console]::WriteLine($_.Exception.Message) }
                 $global:__framebackDone = $true
                 '@
+                $stopped = ''
                 while ($true) {
-                    [Console]::Write('{{_marker}}:' + $rs.SessionStateProxy.Path.CurrentLocation.Path + ':{{_marker}}')
+                    [Console]::Write('{{_marker}}:' + $stopped + $rs.SessionStateProxy.Path.CurrentLocation.Path + ':{{_marker}}')
+                    $stopped = ''
                     $line = [Console]::ReadLine()
                     if ($null -eq $line) { break }
-                    if ($signal.WaitOne(0)) { continue }
+                    if ($signal.WaitOne(0)) { $stopped = [char]3; continue }
                     $pipeline = [PowerShell]::Create()
                     $pipeline.Runspace = $rs
                     try {
@@ -170,7 +175,7 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                         $handles = [Threading.WaitHandle[]]@($result.AsyncWaitHandle, $signal)
                         if ([Threading.WaitHandle]::WaitAny($handles) -eq 1) { $pipeline.Stop() }
                         try { $null = $pipeline.EndInvoke($result) }
-                        catch [Management.Automation.PipelineStoppedException] { continue }
+                        catch [Management.Automation.PipelineStoppedException] { $stopped = [char]3; continue }
                         # An explicit exit sets the host exit code and skips the wrapper tail.
                         if (!$rs.SessionStateProxy.GetVariable('__framebackDone')) { break }
                     }
@@ -194,9 +199,25 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             $"/D /Q /V:OFF /S /K \"{setup}prompt {_marker}:$P:{_marker}\"", directory);
     }
 
+    private ShellProcess RestartCmd(SafeFileHandle session, string directory)
+    {
+        foreach (var path in new[] { directory, DefaultDirectory }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(path)) continue;
+            try { return Launch(session, path); }
+            catch (Exception ex) when (!_stop.IsCancellationRequested &&
+                ex is ArgumentException or Win32Exception)
+            {
+                // CMD may reject the path, or it may disappear during CreateProcess.
+            }
+        }
+        return Launch(session, Path.GetPathRoot(Environment.SystemDirectory)!);
+    }
+
     private async Task RunAsync(Action<TerminalEvent> publish)
     {
         var reason = "终端已退出";
+        var drains = new List<Task>();
         try
         {
             using var session = ShellProcess.CreateSessionJob();
@@ -206,7 +227,8 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             var directory = ResolveDirectory(initialDirectory);
             while (!_stop.IsCancellationRequested)
             {
-                var child = Launch(session, directory);
+                var child = _ready.Task.IsCompletedSuccessfully
+                    ? RestartCmd(session, directory) : Launch(session, directory);
                 lock (_gate) _child = child;
                 var read = Task.Factory.StartNew(() => Read(child, publish),
                     CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -222,7 +244,8 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                         directory = _cwd;
                         // A previous background process may still own stdout.
                         // Drain that pipe separately until it or the session exits.
-                        _ = DisposeAfterReadAsync(child, read);
+                        drains.RemoveAll(task => task.IsCompletedSuccessfully);
+                        drains.Add(DisposeAfterReadAsync(child, read));
                         continue;
                     }
                 }
@@ -242,6 +265,9 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         }
         finally
         {
+            // Closing the session job ends the last inherited writers. Finish
+            // delivering their output before publishing the terminal exit.
+            await Task.WhenAll(drains).ConfigureAwait(false);
             lock (_gate)
             {
                 _child = null;
@@ -265,7 +291,7 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         }
     }
 
-    // The prompt is a per-process delimiter. Keep only a partial delimiter or
+    // The prompt is a per-session delimiter. Keep only a partial delimiter or
     // path across reads, and stream the rest even if no newline was printed.
     private void Read(ShellProcess child, Action<TerminalEvent> publish)
     {
@@ -277,8 +303,8 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         bool firstPrompt = true;
         void Output(string value)
         {
-            if (!firstPrompt && value.Length > 0 && child == Volatile.Read(ref _child))
-                publish(new("output", value, _cwd));
+            if (!firstPrompt && value.Length > 0 && !_stop.IsCancellationRequested)
+                publish(new("output", value, Volatile.Read(ref _cwd)));
         }
 
         int count;
@@ -307,15 +333,34 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                 }
                 var directory = pending[prefix.Length..end];
                 pending = pending[(end + suffix.Length)..];
+                // ETX is an acknowledgement from the controller. A late Ctrl+C
+                // for a completed line must not kill its background processes.
+                bool stopped = _powershell && directory.StartsWith('\u0003');
+                bool childrenStopped = true;
+                if (stopped)
+                {
+                    directory = directory[1..];
+                    bool requested;
+                    lock (_gate) requested = _interrupted == child;
+                    if (requested) childrenStopped = child.StopPowerShellChildren();
+                }
                 string notice;
                 lock (_gate)
                 {
                     if (_child != child || (!_powershell && _interrupted == child)) continue;
                     firstPrompt = false;
+                    var previousDirectory = _cwd;
                     _cwd = directory;
                     if (_ready.TrySetResult(_cwd) || _running == null) continue;
-                    notice = _interrupted == null ? "" : _powershell ? "^C\r\n" :
-                        "^C\r\nCMD 已重新启动，临时环境变量已重置。\r\n";
+                    notice = stopped ? "^C\r\n" : "";
+                    if (!childrenStopped)
+                        notice += "部分子进程可能仍在运行，请关闭会话以结束它们。\r\n";
+                    if (!_powershell && _interrupted != null)
+                    {
+                        notice = "^C\r\nCMD 已重新启动，临时环境变量已重置。\r\n";
+                        if (!directory.Equals(previousDirectory, StringComparison.OrdinalIgnoreCase))
+                            notice += $"原工作目录不可用，已切换到 {directory}。\r\n";
+                    }
                     _signal?.Reset();
                     _interrupted = null;
                     _running.TrySetResult();

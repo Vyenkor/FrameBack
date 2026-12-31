@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FrameBack.Bridge;
 
-// Each terminal owns one Windows job. Both output handles share one pipe so
+// The outer job owns the session. Both output handles share one pipe so
 // diagnostics cannot arrive after the prompt that completes their command.
 internal sealed class ShellProcess : IDisposable
 {
@@ -49,10 +49,10 @@ internal sealed class ShellProcess : IDisposable
         }
     }
 
-    // A surviving child belongs to an earlier command. Nest the CMD interpreter
+    // A surviving child belongs to an earlier command. Nest the interpreter
     // in an empty job *before* writing the next line. The earlier child and all
     // its future descendants stay in the parent, even if process IDs are reused.
-    public void IsolateCmd()
+    public void IsolateCommand()
     {
         const int basicAccounting = 1;
         if (!QueryInformationJobObject(_job, basicAccounting, out var info, Marshal.SizeOf<Accounting>(), 0))
@@ -73,6 +73,44 @@ internal sealed class ShellProcess : IDisposable
     public void InterruptCmd()
     {
         if (!TerminateJobObject(_job, 1)) throw new Win32Exception();
+    }
+
+    // Stopping a PowerShell pipeline cancels Start-Process -Wait's wait, but
+    // its executable can survive. Only clean up after the pipeline has stopped,
+    // so terminating a native command cannot unblock the rest of the line.
+    public bool StopPowerShellChildren()
+    {
+        const int processIdList = 3, moreData = 234;
+        const uint terminate = 1, queryLimitedInformation = 0x1000;
+        var deadline = Environment.TickCount64 + 1500;
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST has two DWORDs followed by ULONG_PTRs.
+        var buffer = new byte[8 + 16 * nint.Size];
+        do
+        {
+            if (!QueryInformationJobObject(_job, processIdList, buffer, buffer.Length, 0))
+            {
+                if (Marshal.GetLastWin32Error() != moreData || buffer.Length >= 1024 * 1024) return false;
+                Array.Resize(ref buffer, buffer.Length * 2);
+                continue;
+            }
+            var assigned = BitConverter.ToInt32(buffer, 0);
+            var listed = BitConverter.ToInt32(buffer, 4);
+            var pending = listed < assigned;
+            foreach (var id in MemoryMarshal.Cast<byte, nint>(buffer.AsSpan(8))[..listed])
+            {
+                if (id == Process.Id) continue;
+                pending = true;
+                // A PID can be reused after enumeration. Check job membership and
+                // terminate through the same handle. Never signal an unverified PID.
+                using var handle = OpenProcess(terminate | queryLimitedInformation, false, (int)id);
+                if (!handle.IsInvalid && IsProcessInJob(handle, _job, out bool member) && member)
+                    TerminateProcess(handle, 1);
+            }
+            if (!pending) return true;
+            // Termination is asynchronous. Recheck for descendants born during cleanup.
+            Thread.Sleep(10);
+        } while (Environment.TickCount64 < deadline);
+        return false;
     }
 
     public void Dispose()
@@ -188,6 +226,14 @@ internal sealed class ShellProcess : IDisposable
 
     [DllImport(Kernel, SetLastError = true)]
     private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting info, int size, nint returned);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, [Out] byte[] info, int size, nint returned);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, out bool member);
+    [DllImport(Kernel)]
+    private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
     [DllImport(Kernel, SetLastError = true)]
     private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
 
