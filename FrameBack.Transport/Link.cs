@@ -252,7 +252,7 @@ public sealed class Link : IAsyncDisposable
                         confirmed += n;
                     }
                     sentAny = true;
-                    Emit("tx", bytes, status: "reply", peer: client.Address);
+                    Emit("tx", bytes, status: "sent", peer: client.Address);
                 }
                 catch (Exception ex) when (NetworkError(ex))
                 {

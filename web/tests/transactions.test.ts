@@ -97,7 +97,7 @@ it('shares trailing width between adjacent columns and resets after a drag',()=>
 })
 it('completes TCP server write transactions immediately and keeps subsequent peer RX separate',()=>{
   const s=newSession('srv','TCP',{...parameters(),role:'server',localIp:'127.0.0.1',localPort:'5020'})
-  appendEvent(s,{...base,type:'tx',hex:'4F 4B',status:'reply',peer:'127.0.0.1:50000'})
+  appendEvent(s,{...base,type:'tx',hex:'4F 4B',status:'sent',peer:'127.0.0.1:50000'})
   appendEvent(s,{...base,type:'rx',hex:'41 54',status:'',peer:'127.0.0.1:50000'})
   expect(s.rounds.map(r=>r.state)).toEqual(['正常','接收'])
   expect(metrics(s.rounds)).toEqual({total:1,ok:1,errors:0,timeout:0,rate:'100%',avg:'—'})

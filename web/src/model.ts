@@ -370,7 +370,7 @@ export class Controller {
         // reserved for device exceptions, ambiguous data and failed requests.
         s.resultNote = event.status === 'reply'
           ? (!s.librarySending && s.assisted && s.write ? '收到回复，可手动读取核对' : '')
-          : event.note
+          : event.status === 'sent' ? '' : event.note
       }
     }
     if (event.type === 'tx' && !s.librarySending && s.assisted && s.preview?.hex === event.hex) {

@@ -87,7 +87,7 @@ export async function finishRound(s: Session, validated: Promise<void>, submit: 
   job.pending = false
   if (job.phase !== 'running') return
   if (s.result === 'failed' || !job.written) { stopSeries(s, 'failed'); return }
-  if (s.result === 'reply' || serverWrite) job.ok++
+  if (s.result === 'reply' || s.result === 'sent' || serverWrite) job.ok++
   else if (s.result === 'exception') job.exceptions++
   else if (s.result === 'timeout') job.timeouts++
   else { stopSeries(s); return }

@@ -1,4 +1,4 @@
-export type Status = '' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
+export type Status = '' | 'sent' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
 export interface PeerInfo {
   id: string
   address: string
