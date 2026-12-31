@@ -32,6 +32,7 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
     private readonly string _marker = "FB" + Guid.NewGuid().ToString("N");
     private readonly Encoding _encoding = ShellEncoding(protocol);
     private Task _lifetime = Task.CompletedTask;
+    private volatile ShellProcess? _shell;
     private Stream? _input;
     private string _cwd = "";
     private int _running;
@@ -80,6 +81,18 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         {
             _stop.Cancel();
             throw new IOException("终端输入已关闭", ex);
+        }
+    }
+
+    public void Interrupt()
+    {
+        if (_exited || _stop.IsCancellationRequested) throw new InvalidOperationException("终端已退出");
+        if (!_ready.Task.IsCompletedSuccessfully) throw new InvalidOperationException("终端正在启动");
+        if (Volatile.Read(ref _running) == 0) return;
+        try { _shell?.Interrupt(); }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ObjectDisposedException)
+        {
+            if (!_exited) throw new IOException("无法中断正在运行的命令", ex);
         }
     }
 
@@ -136,6 +149,7 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         try
         {
             using var child = Launch();
+            _shell = child;
             _input = child.Input;
             using var stop = _stop.Token.Register(child.Stop);
             var read = Task.Factory.StartNew(() => Read(child.Output, publish),

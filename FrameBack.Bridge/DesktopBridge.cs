@@ -90,7 +90,7 @@ public sealed class DesktopBridge(Action<string> post, Action<string> window,
                 case "closeSession":
                     _terminals.Remove(cmd.Session);
                     return StopTerminalAsync(cmd, terminal);
-                case "interrupt": return StopTerminalAsync(cmd, terminal);
+                case "interrupt": return InterruptTerminalAsync(cmd, terminal);
                 default: throw new ArgumentException("操作无效");
             }
         }
@@ -172,6 +172,13 @@ public sealed class DesktopBridge(Action<string> post, Action<string> window,
     {
         await shell.SubmitAsync(cmd.Text).ConfigureAwait(false);
         lock (_gate) Reply(cmd);
+    }
+
+    private Task InterruptTerminalAsync(Command cmd, TerminalSession shell)
+    {
+        shell.Interrupt();
+        lock (_gate) Reply(cmd);
+        return Task.CompletedTask;
     }
 
     private async Task StopTerminalAsync(Command cmd, TerminalSession shell)
