@@ -190,11 +190,109 @@ public sealed class TerminalTests : IAsyncLifetime
         Assert.Equal("正常", (await Run("echo 正常")).Output.Trim());
     }
 
+    private async Task InterruptAndWait()
+    {
+        await Call("interrupt");
+        while (true)
+        {
+            var (type, text, _) = await Next();
+            if (type == "done")
+            {
+                Assert.Contains("^C", text);
+                return;
+            }
+            Assert.Equal("output", type);
+        }
+    }
+
     [Theory]
-    [InlineData("PowerShell", "interrupt")]
+    [InlineData("PowerShell", "ping -n 30 127.0.0.1; echo AFTER")]
+    [InlineData("PowerShell", "[Console]::Write('ready'); Start-Sleep 30; echo AFTER")]
+    [InlineData("PowerShell", "[Console]::Write('ready'); while ($true) {}; echo AFTER")]
+    [InlineData("CMD", "ping -n 30 127.0.0.1 & echo AFTER")]
+    [InlineData("CMD", "echo ready & pause & echo AFTER")]
+    public async Task InterruptCancelsTheWholeLineAndKeepsTheSession(string protocol, string line)
+    {
+        await Call("create", protocol: protocol);
+        bool ps = protocol == "PowerShell";
+        await Run(ps ? $"Set-Location -LiteralPath '{SpacePath}'; $saved = 42" : $"cd /d \"{SpacePath}\"");
+        // Verify an actual side effect too. A discarded stdout pipe alone
+        // cannot prove that a trailing command did not execute.
+        var sentinel = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            var redirect = ps ? $" > '{sentinel.Replace("'", "''")}'" : $" > \"{sentinel}\"";
+            await Call("command", text: line + redirect);
+            Assert.Equal("output", (await Next()).Type);
+            await InterruptAndWait();
+            Assert.False(File.Exists(sentinel));
+        }
+        finally { File.Delete(sentinel); }
+        var next = await Run(ps ? "echo $saved" : "echo OK");
+        Assert.Equal(ps ? "42" : "OK", next.Output.Trim());
+        Assert.Equal(SpacePath, next.Directory);
+    }
+
+    [Theory]
+    [InlineData("PowerShell")]
+    [InlineData("CMD")]
+    public async Task ImmediateInterruptDoesNotSpillIntoTheNextCommand(string protocol)
+    {
+        await Call("create", protocol: protocol);
+        for (int i = 0; i < 2; i++)
+        {
+            await Call("command", text: protocol == "PowerShell" ? "Start-Sleep 30" : "ping -n 30 127.0.0.1");
+            await InterruptAndWait();
+            await Call("interrupt"); // idle
+            Assert.Equal("OK", (await Run("echo OK")).Output.Trim());
+        }
+    }
+
+    [Theory]
+    [InlineData("PowerShell")]
+    [InlineData("CMD")]
+    public async Task InterruptPreservesEarlierBackgroundProcessAndItsLaterChild(string protocol)
+    {
+        // The background shell starts its child only after the next command is running.
+        var name = "FBTest" + Guid.NewGuid().ToString("N");
+        using var go = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, name + "Ready");
+        var file = Path.GetTempFileName();
+        try
+        {
+            var script = $$"""
+                $go = [Threading.EventWaitHandle]::OpenExisting('{{name}}')
+                if (!$go.WaitOne(15000)) { exit }
+                $p = Start-Process ping.exe -ArgumentList '-n 30 127.0.0.1' -WindowStyle Hidden -PassThru
+                [IO.File]::WriteAllText('{{file.Replace("'", "''")}}', "$PID $($p.Id)")
+                $null = [Threading.EventWaitHandle]::OpenExisting('{{name}}Ready').Set()
+                Start-Sleep 30
+                """;
+            var args = "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            await Call("create", protocol: protocol);
+            await Run(protocol == "PowerShell"
+                ? $"Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '{args}'"
+                : $"start \"\" /b powershell.exe {args}");
+            await Call("command", text: "ping -n 30 127.0.0.1");
+            Assert.Equal("output", (await Next()).Type);
+            go.Set();
+            Assert.True(await Task.Run(() => ready.WaitOne(TimeSpan.FromSeconds(10))));
+            var ids = (await File.ReadAllTextAsync(file)).Split(' ');
+            using var parent = Process.GetProcessById(int.Parse(ids[0]));
+            using var child = Process.GetProcessById(int.Parse(ids[1]));
+            await InterruptAndWait();
+            Assert.Equal("OK", (await Run("echo OK")).Output.Trim());
+            Assert.False(parent.HasExited);
+            Assert.False(child.HasExited);
+            await Call("closeSession");
+            await Task.WhenAll(parent.WaitForExitAsync(), child.WaitForExitAsync()).WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Theory]
     [InlineData("PowerShell", "closeSession")]
     [InlineData("PowerShell", "dispose")]
-    [InlineData("CMD", "interrupt")]
     [InlineData("CMD", "closeSession")]
     [InlineData("CMD", "dispose")]
     public async Task OutputArrivesWhileBusyAndShutdownReapsShellOrChild(string protocol, string action)
@@ -217,13 +315,6 @@ public sealed class TerminalTests : IAsyncLifetime
         await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.True(process.HasExited);
-        if (action == "interrupt")
-        {
-            var exit = await Next();
-            Assert.Equal("exit", exit.Type);
-            Assert.Equal("终端已停止", exit.Text);
-            await Call("command", text: "echo no", error: "终端已退出");
-        }
         Assert.False(_events.Reader.TryPeek(out _));
     }
 

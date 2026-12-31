@@ -9,7 +9,7 @@ export function newTerminal(id: string, protocol: Shell, cwd: string, number: nu
   return {
     id, protocol, title: protocol + ' ' + number, cwd, closed: false, panelScroll: 0,
     history: [] as string[], cursor: 0, draft: '', line: '', scroll: 0, follow: true,
-    entries: [] as Transcript[], cleared: 0, running: false, exited: false, linkError: ''
+    entries: [] as Transcript[], cleared: 0, running: false, interrupting: false, exited: false, linkError: ''
   }
 }
 
@@ -49,7 +49,8 @@ export function receiveTerminal(s: TerminalSession, event: TerminalEvent) {
     if (entry) entry.output += event.text
     else s.entries.push({ cwd: s.cwd, command: '', output: event.text })
   }
-  s.running = false
+  s.running = s.interrupting = false
+  s.linkError = ''
   if (event.type === 'exit') {
     s.exited = true
     if (!event.text) s.linkError = '终端已退出'
@@ -69,12 +70,24 @@ export async function submitCommand(s: TerminalSession, call: Call) {
   }
   s.entries.push({ cwd: s.cwd, command, output: '' })
   s.running = true
+  const sequence = s.history.length
   try { await call('command', s.id, { text: command }) }
-  catch (error) { s.running = false; s.linkError = describe(error) }
+  catch (error) {
+    if (s.closed || !s.running || s.history.length !== sequence) return
+    s.running = s.interrupting = false
+    s.linkError = describe(error)
+  }
 }
 
 export async function interrupt(s: TerminalSession, call: Call) {
-  if (s.closed || s.exited || !s.running) return
+  if (s.closed || s.exited || !s.running || s.interrupting) return
+  const sequence = s.history.length
+  s.interrupting = true
+  s.linkError = ''
   try { await call('interrupt', s.id) }
-  catch (error) { s.linkError = describe(error) }
+  catch (error) {
+    if (s.closed || !s.running || s.history.length !== sequence) return
+    s.interrupting = false
+    s.linkError = describe(error)
+  }
 }

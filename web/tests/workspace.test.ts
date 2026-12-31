@@ -173,6 +173,38 @@ describe('terminal model', () => {
       expect(s.line).toBe(expected)
     }
   })
+  it('waits for the prompt, ignores duplicate interrupts and preserves the draft', async () => {
+    const s = shell(), call = vi.fn(command)
+    s.line = 'ping localhost'
+    await submitCommand(s, call as Call)
+    s.line = 'echo next'
+    await interrupt(s, call as Call)
+    await interrupt(s, call as Call)
+    await submitCommand(s, call as Call)
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(s.interrupting && s.running).toBe(true)
+    receiveTerminal(s, { type:'done', text:'^C', cwd:s.cwd })
+    expect(s.entries[0].output).toBe('^C')
+    expect(s.interrupting || s.running || s.exited).toBe(false)
+    await submitCommand(s, call as Call)
+    expect(s.history).toEqual(['ping localhost', 'echo next'])
+  })
+  it('shows interruption failures only while their command is running', async () => {
+    const s = shell()
+    s.line = 'sleep 30'
+    await submitCommand(s, command)
+    const fail = (async () => { throw new Error('仍在等待中断') }) as Call
+    await interrupt(s, fail)
+    expect(s.linkError).toBe('仍在等待中断')
+    expect(s.running).toBe(true)
+    const stale = interrupt(s, fail)
+    receiveTerminal(s, { type:'done', text:'', cwd:s.cwd })
+    s.line = 'echo next'
+    await submitCommand(s, command)
+    await stale
+    expect(s.linkError).toBe('')
+    expect(s.running).toBe(true)
+  })
   it('ignores stale output and handles process exit and interrupt', async () => {
     const s = shell(), call = vi.fn(command)
     s.line = 'echo 1'

@@ -44,16 +44,23 @@ async function key(e: KeyboardEvent) {
     await nextTick()
     input.value?.setSelectionRange(s.line.length, s.line.length)
   }
+}
+function stopCommand() {
+  void interrupt(s, props.call)
+  input.value?.focus({ preventScroll: true })
+}
+function copyOrInterrupt(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey) return
   if (s.running && e.ctrlKey && e.key.toLowerCase() === 'c' && !e.repeat &&
-      input.value?.selectionStart === input.value?.selectionEnd && !window.getSelection()?.toString()) {
+      (e.target !== input.value || input.value?.selectionStart === input.value?.selectionEnd) && !window.getSelection()?.toString()) {
     e.preventDefault()
-    void interrupt(s, props.call)
+    stopCommand()
   }
 }
 </script>
 
 <template>
-  <section id="terminal">
+  <section id="terminal" @keydown="copyOrInterrupt">
     <div class="bar">
       <h2><Icon :name="glyph[s.protocol]" />{{ s.protocol }}</h2>
       <button id="clearTerm" class="lite" @click="clearConsole(s)">清屏</button>
@@ -66,8 +73,9 @@ async function key(e: KeyboardEvent) {
       <b id="prompt" class="mono" :title="s.cwd" :aria-label="s.cwd">{{ promptFor(s.protocol, s.cwd) }}</b>
       <input id="command" ref="input" v-model="s.line" class="mono" autocomplete="off" spellcheck="false"
         aria-label="命令" placeholder="输入命令" :disabled="s.exited" @input="edit" @keydown="key">
-      <button v-if="s.running" class="primary" type="button" aria-label="停止终端" data-tip="停止终端"
-        @click="interrupt(s, call)"><Icon name="stop" /></button>
+      <button v-if="s.running" class="primary" type="button" aria-label="中断命令" data-tip="中断命令 (Ctrl+C)"
+        :disabled="s.interrupting"
+        @click="stopCommand"><Icon name="stop" /></button>
       <button v-else class="primary" :disabled="s.exited" aria-label="提交命令" data-tip="提交命令"><Icon name="send" /></button>
     </form>
   </section>
