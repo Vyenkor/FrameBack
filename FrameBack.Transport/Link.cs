@@ -4,6 +4,7 @@ using System.IO.Ports;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Serialization;
+using FrameBack.Protocol;
 
 namespace FrameBack.Transport;
 
@@ -22,6 +23,8 @@ public sealed class Link : IAsyncDisposable
     private readonly TcpListener? listener;
     private readonly bool tcp;
     private readonly bool server;
+    private readonly SlaveDevice? slave;
+    private readonly Action<SlaveSnapshot>? onSlaveChanged;
     private readonly string listenerAddress = "";
     private readonly Action<LinkEvent> publish;
     private readonly TimeSpan replyTimeout;
@@ -52,6 +55,7 @@ public sealed class Link : IAsyncDisposable
     public static string[] GetLocalAddresses() => TcpWire.GetLocalAddresses();
 
     public bool IsServer => server;
+    public bool IsSlave => slave is not null;
 
     public LinkInfo GetInfo()
     {
@@ -60,10 +64,12 @@ public sealed class Link : IAsyncDisposable
     }
 
     public static async Task<Link> OpenAsync(Endpoint endpoint, Action<LinkEvent> publish,
-        CancellationToken cancellationToken, int replyTimeoutMs = 3000)
+        CancellationToken cancellationToken, int replyTimeoutMs = 3000,
+        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null)
     {
         ArgumentNullException.ThrowIfNull(publish);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(replyTimeoutMs);
+        var slaveDevice = endpoint.IsSlave ? (slave ?? new SlaveDevice()) : null;
         if (endpoint.IsTcpServer)
         {
             var listener = TcpWire.StartListener(endpoint);
@@ -72,7 +78,7 @@ public sealed class Link : IAsyncDisposable
                 try { listener.Stop(); } catch { }
                 throw new OperationCanceledException("已取消监听", cancellationToken);
             }
-            return new Link(listener, publish, replyTimeoutMs);
+            return new Link(listener, publish, replyTimeoutMs, slaveDevice, onSlaveChanged);
         }
         IWire wire = endpoint.Protocol switch
         {
@@ -85,13 +91,16 @@ public sealed class Link : IAsyncDisposable
             wire.Dispose();
             throw new OperationCanceledException("已取消连接", cancellationToken);
         }
-        return new Link(wire, endpoint.Protocol == "TCP", publish, replyTimeoutMs);
+        return new Link(wire, endpoint.Protocol == "TCP", publish, replyTimeoutMs, slaveDevice, onSlaveChanged);
     }
 
-    internal Link(IWire wire, bool tcp, Action<LinkEvent> publish, int replyTimeoutMs)
+    internal Link(IWire wire, bool tcp, Action<LinkEvent> publish, int replyTimeoutMs,
+        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null)
     {
         this.wire = wire;
         this.tcp = tcp;
+        this.slave = slave;
+        this.onSlaveChanged = onSlaveChanged;
         this.publish = publish;
         replyTimeout = TimeSpan.FromMilliseconds(replyTimeoutMs);
         replies = new(tcp);
@@ -99,11 +108,14 @@ public sealed class Link : IAsyncDisposable
         reading = Task.Run(ReadLoopAsync);
     }
 
-    private Link(TcpListener listener, Action<LinkEvent> publish, int replyTimeoutMs)
+    private Link(TcpListener listener, Action<LinkEvent> publish, int replyTimeoutMs,
+        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null)
     {
         this.listener = listener;
         tcp = true;
         server = true;
+        this.slave = slave;
+        this.onSlaveChanged = onSlaveChanged;
         listenerAddress = listener.LocalEndpoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "";
         this.publish = publish;
         replyTimeout = TimeSpan.FromMilliseconds(replyTimeoutMs);
@@ -127,10 +139,10 @@ public sealed class Link : IAsyncDisposable
     {
         var time = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         var hex = bytes.IsEmpty ? "" : BitConverter.ToString(bytes.ToArray()).Replace('-', ' ');
-        long? elapsed = !server && status is "reply" or "exception" or "timeout"
+        long? elapsed = !server && slave is null && status is "reply" or "exception" or "timeout"
             ? Math.Max(0, (long)Math.Round(Stopwatch.GetElapsedTime(writtenAt, received ?? Stopwatch.GetTimestamp()).TotalMilliseconds))
             : null;
-        publish(new(type, time, hex, note, status, type == "rx" && !server ? replies.MatchedHex : null, elapsed, peer, peerList));
+        publish(new(type, time, hex, note, status, type == "rx" && !server && slave is null ? replies.MatchedHex : null, elapsed, peer, peerList));
     }
 
     public async Task SetSignalsAsync(bool dtr, bool rts, CancellationToken cancellationToken)
@@ -151,6 +163,7 @@ public sealed class Link : IAsyncDisposable
     public async Task SendAsync(byte[] data, bool write, CancellationToken cancellationToken,
         bool crcSelected, string? target, string[]? targetIds = null)
     {
+        if (slave is not null) throw new InvalidOperationException("从站模式自动响应主站请求，不支持手动发送");
         if (data.Length == 0) throw new ArgumentException("请输入原始报文");
         if (server)
         {
@@ -342,19 +355,32 @@ public sealed class Link : IAsyncDisposable
     private async Task ReadPeerLoopAsync(ServerPeer peer)
     {
         var buffer = new byte[8192];
+        var framer = slave is not null ? new TcpSlaveFramer() : null;
+        var frames = framer is not null ? new List<TcpSlaveFrame>() : null;
         try
         {
             while (!stop.IsCancellationRequested)
             {
                 var length = await peer.Socket.ReceiveAsync(buffer, SocketFlags.None, stop.Token).ConfigureAwait(false);
                 if (length == 0) break;
-                await gate.WaitAsync().ConfigureAwait(false);
-                try
+                if (framer is null)
                 {
-                    if (!stop.IsCancellationRequested)
-                        Emit("rx", buffer.AsSpan(0, length), peer: peer.Address);
+                    await gate.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (!stop.IsCancellationRequested)
+                            Emit("rx", buffer.AsSpan(0, length), peer: peer.Address);
+                    }
+                    finally { gate.Release(); }
+                    continue;
                 }
-                finally { gate.Release(); }
+
+                frames!.Clear();
+                framer.Append(buffer.AsSpan(0, length), frames);
+                foreach (var frame in frames)
+                {
+                    await HandleTcpSlaveFrameAsync(peer, frame).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex) when (NetworkError(ex)) { }
@@ -370,6 +396,51 @@ public sealed class Link : IAsyncDisposable
                 finally { gate.Release(); }
             }
         }
+    }
+
+    private async Task HandleTcpSlaveFrameAsync(ServerPeer peer, TcpSlaveFrame frame)
+    {
+        byte[]? response = null;
+        string status = "";
+        string note = "";
+        SlaveSnapshot? changed = null;
+
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (stop.IsCancellationRequested) return;
+            Emit("rx", frame.RawFrame, peer: peer.Address);
+            var result = slave!.ProcessPdu(frame.UnitId, frame.Pdu, isTcp: true);
+            if (result.DataChanged) changed = slave.Snapshot();
+            if (result.ResponsePdu is not null)
+            {
+                response = TcpSlaveFramer.BuildResponse(frame.TransactionId, frame.UnitId, result.ResponsePdu);
+                status = result.IsException ? "exception" : "sent";
+                note = result.IsException ? $"从站异常响应，异常码 {result.ExceptionCode:X2}" : "";
+            }
+        }
+        finally { gate.Release(); }
+
+        if (changed is not null) onSlaveChanged?.Invoke(changed);
+        if (response is null) return;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var confirmed = 0;
+        while (confirmed < response.Length)
+        {
+            var n = await peer.Socket.SendAsync(response.AsMemory(confirmed), SocketFlags.None, deadline.Token).ConfigureAwait(false);
+            if (n <= 0) throw new IOException("写入中断");
+            confirmed += n;
+        }
+
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!stop.IsCancellationRequested)
+                Emit("tx", response, note: note, status: status, peer: peer.Address);
+        }
+        finally { gate.Release(); }
     }
 
     private void Finish()
@@ -406,6 +477,8 @@ public sealed class Link : IAsyncDisposable
     private async Task ReadLoopAsync()
     {
         var buffer = new byte[8192];
+        var rtuFramer = slave is not null && !tcp ? new RtuSlaveFramer() : null;
+        var rtuFrames = rtuFramer is not null ? new List<RtuSlaveFrame>() : null;
         try
         {
             while (!stop.IsCancellationRequested)
@@ -413,6 +486,14 @@ public sealed class Link : IAsyncDisposable
                 var length = await wire!.ReadAsync(buffer, stop.Token).ConfigureAwait(false);
                 var received = Stopwatch.GetTimestamp();
                 if (length == 0) break;
+                if (rtuFramer is not null)
+                {
+                    rtuFrames!.Clear();
+                    rtuFramer.Append(buffer.AsSpan(0, length), rtuFrames);
+                    foreach (var frame in rtuFrames)
+                        await HandleRtuSlaveFrameAsync(frame).ConfigureAwait(false);
+                    continue;
+                }
                 await gate.WaitAsync().ConfigureAwait(false);
                 try
                 {
@@ -445,6 +526,51 @@ public sealed class Link : IAsyncDisposable
                 catch (Exception ex) when (NetworkError(ex)) { }
             }
         }
+    }
+
+    private async Task HandleRtuSlaveFrameAsync(RtuSlaveFrame frame)
+    {
+        byte[]? response = null;
+        string status = "";
+        string note = "";
+        SlaveSnapshot? changed = null;
+
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (stop.IsCancellationRequested) return;
+            Emit("rx", frame.RawFrame);
+            var result = slave!.ProcessPdu(frame.UnitId, frame.Pdu, isTcp: false);
+            if (result.DataChanged) changed = slave.Snapshot();
+            if (result.ResponsePdu is not null)
+            {
+                response = RtuSlaveFramer.BuildResponse(frame.UnitId, result.ResponsePdu);
+                status = result.IsException ? "exception" : "sent";
+                note = result.IsException ? $"从站异常响应，异常码 {result.ExceptionCode:X2}" : "";
+            }
+        }
+        finally { gate.Release(); }
+
+        if (changed is not null) onSlaveChanged?.Invoke(changed);
+        if (response is null) return;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var confirmed = 0;
+        while (confirmed < response.Length)
+        {
+            var n = await wire!.WriteAsync(response.AsMemory(confirmed), deadline.Token).ConfigureAwait(false);
+            if (n <= 0) throw new IOException("写入中断");
+            confirmed += n;
+        }
+
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!stop.IsCancellationRequested)
+                Emit("tx", response, note: note, status: status);
+        }
+        finally { gate.Release(); }
     }
 
     private async Task CloseAsync()

@@ -1,4 +1,29 @@
 export type Status = '' | 'sent' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
+export type SlaveArea = 'coils' | 'discreteInputs' | 'holdingRegisters' | 'inputRegisters'
+export interface SlaveCell {
+  area: SlaveArea
+  address: number
+  value: number
+}
+export interface SlaveConfig {
+  unitId: number
+  coils: number
+  discreteInputs: number
+  holdingRegisters: number
+  inputRegisters: number
+  initialValues?: SlaveCell[]
+}
+export interface SlaveSnapshot {
+  unitId: number
+  coilsCount: number
+  discreteInputsCount: number
+  holdingRegistersCount: number
+  inputRegistersCount: number
+  coils: boolean[]
+  discreteInputs: boolean[]
+  holdingRegisters: number[]
+  inputRegisters: number[]
+}
 export interface PeerInfo {
   id: string
   address: string
@@ -29,6 +54,7 @@ interface Response {
 export type TerminalEvent = { type: 'output' | 'done' | 'exit', text: string, cwd: string }
 type Notice = Response | { type: 'window', maximized: boolean } |
   { type: 'terminal', session: string, data: TerminalEvent } |
+  { type: 'slave', session: string, data: SlaveSnapshot } |
   { type: 'event', session: string, generation: number, data: LinkEvent }
 interface NativePort {
   addEventListener(name: 'message', callback: (e: MessageEvent<Notice>) => void): void
@@ -39,7 +65,8 @@ declare global {
 }
 
 export type Action = 'create' | 'ports' | 'localIps' | 'closeSession' | 'open' | 'disconnect' | 'linkInfo' | 'signals' | 'preview' |
-  'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir'
+  'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir' |
+  'slaveState' | 'slaveConfig' | 'slaveReset' | 'slaveEdit'
 export type Call = <T = void>(action: Action, session?: string, args?: object) => Promise<T>
 
 export function connectBridge(port: NativePort, receive: (notice: Exclude<Notice, Response>) => void): Call {

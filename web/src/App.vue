@@ -4,7 +4,7 @@ import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
 import type { Destination } from './targets'
-import { Controller, compactName, describe, linkIndicator } from './model'
+import { Controller, compactName, describe, isSlave, linkIndicator } from './model'
 import { glyph, home, isDevice, modes, tabName, tabStatus, Workspace, type Tab, type WorkSession } from './workspace'
 import { stopSeries, seriesText, running } from './series'
 import { receiveTerminal } from './terminal'
@@ -15,6 +15,7 @@ import MessageLog from './MessageLog.vue'
 import NewSession from './NewSession.vue'
 import PacketLibrary from './PacketLibrary.vue'
 import RequestPanel from './RequestPanel.vue'
+import SlavePanel from './SlavePanel.vue'
 import TerminalPanel from './TerminalPanel.vue'
 
 const workspace = reactive(new Workspace())
@@ -61,6 +62,8 @@ const controller = native ? new Controller(connectBridge(native, notice => {
   if (!s) return
   if (notice.type === 'terminal') {
     if (!isDevice(s)) receiveTerminal(s, notice.data)
+  } else if (notice.type === 'slave') {
+    if (isDevice(s)) controller?.receiveSlave(s, notice.data)
   } else if (isDevice(s)) controller?.receive(s, notice.generation, notice.data)
 })) : null
 if (!controller) error.value = '请从 FrameBack 桌面应用打开'
@@ -290,7 +293,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       </div>
     </div>
     <button id="newTab" class="icon" aria-label="新建标签页" data-tip="新建标签页" @click="open(home())"><Icon name="plus" /></button>
-    <button v-if="device" id="toggleLibrary" class="icon" aria-controls="library" :aria-expanded="libraryOpen"
+    <button v-if="device && !isSlave(device)" id="toggleLibrary" class="icon" aria-controls="library" :aria-expanded="libraryOpen"
       :aria-label="libraryOpen ? '收起报文库' : '展开报文库'" :data-tip="libraryOpen ? '收起报文库' : '展开报文库'" @click="showLibrary(!libraryOpen)">
       <Icon name="library" />
     </button>
@@ -345,7 +348,8 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
     <template v-else-if="device && controller">
       <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)" @save="library?.saveHistory($event)"
         @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
-      <RequestPanel ref="request" :s="device" :controller="controller" />
+      <SlavePanel v-if="isSlave(device)" :s="device" :controller="controller" @edited="workspace.history.record(device)" />
+      <RequestPanel v-else ref="request" :s="device" :controller="controller" />
     </template>
     <TerminalPanel v-else-if="shell && controller" :s="shell" :call="controller.call" />
     <div v-else id="startPage">
@@ -366,7 +370,7 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       </template>
     </div>
   </main>
-  <PacketLibrary v-if="device && controller" :key="'library-'+device.id" ref="library" :s="device" :open="libraryOpen"
+  <PacketLibrary v-if="device && !isSlave(device) && controller" :key="'library-'+device.id" ref="library" :s="device" :open="libraryOpen"
     @toggle="showLibrary" @fill="request?.reuse($event)" @notice="request?.notify($event)"
     @send="sendLibrary" />
 </template>

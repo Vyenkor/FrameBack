@@ -1,6 +1,6 @@
 # <img src="assets/FrameBack.png" width="40" alt=""> FrameBack
 
-FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在同一个窗口里连接 Modbus TCP 和 Modbus RTU 设备，收发原始报文，切换到 PowerShell 或 CMD 检查本机网络和串口。
+FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在同一个窗口里进行 Modbus TCP/RTU 主站调试与从站模拟，收发原始报文，切换到 PowerShell 或 CMD 检查本机网络和串口。
 
 [下载 FrameBack 0.3.1（Windows x64）](https://github.com/Vyenkor/FrameBack/releases/download/v0.3.1/FrameBack-0.3.1-x64-Setup.exe)　[SHA-256 校验文件](https://github.com/Vyenkor/FrameBack/releases/download/v0.3.1/FrameBack-0.3.1-x64-Setup.exe.sha256)　[更新说明](https://github.com/Vyenkor/FrameBack/releases/tag/v0.3.1)
 
@@ -30,7 +30,7 @@ FrameBack 是一款面向 Windows x64 的工业通讯调试工具。你可以在
 | 任务 | 操作 |
 | --- | --- |
 | 组装请求 | 选择「读取」或「写入」，核对只读 HEX 预览。自定义功能码可在「原始十六进制」中直接发送。 |
-| 多客户端收发 | TCP 选择「服务端」，填写本地监听端口。发送前核对接收方。目标断开或广播成员变化时，定时发送会停止。 |
+| 从站模拟 | 选择「TCP 从站」或「RTU 从站」，设置站号与四类数据区大小后启动监听或打开串口。自动响应 `01–06`、`0F`、`10` 功能码与标准异常码，支持数据表实时编辑、同步主站写入并保存初始值。 |
 | 连续采样 | 开启定时发送后立即发送第一条。上一条请求尚未结束时，下一条顺延。切换会话或断开连接会停止定时发送。 |
 | 查看事务 | 展开查看请求、响应和寄存器值。按功能码和结果筛选，导出带对端地址的 CSV。 |
 | 排查数据变化 | 按时间、方向和报文内容组合筛选，选取两条报文，按字节偏移查看差异。双击历史报文可回填到发送区。 |

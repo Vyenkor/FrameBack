@@ -9,7 +9,9 @@ public sealed record Endpoint(string Protocol, string Ip, int Port, string Seria
     int Speed, int Bits, string Parity, int Stop, bool Dtr = false, bool Rts = false,
     string Role = "client", string LocalIp = "", int LocalPort = 0)
 {
-    public bool IsTcpServer => Protocol == "TCP" && string.Equals(Role, "server", StringComparison.OrdinalIgnoreCase);
+    public bool IsSlave => string.Equals(Role, "slave", StringComparison.OrdinalIgnoreCase);
+    public bool IsTcpServer => Protocol == "TCP" &&
+        (string.Equals(Role, "server", StringComparison.OrdinalIgnoreCase) || IsSlave);
 
     internal static IPAddress ParseIpv4(string? ip, string error)
     {
@@ -29,8 +31,8 @@ public sealed record Endpoint(string Protocol, string Ip, int Port, string Seria
 
     internal IPEndPoint? LocalTcpAddress()
     {
-        if (Role is not ("client" or "server"))
-            throw new ArgumentException("请选择 TCP 客户端或服务端");
+        if (Role is not ("client" or "server" or "slave"))
+            throw new ArgumentException("请选择 TCP 主站或从站");
         if (IsTcpServer)
         {
             var ip = string.IsNullOrWhiteSpace(LocalIp) ? IPAddress.Any

@@ -1,5 +1,5 @@
 import type { LinkEvent } from './bridge'
-import { functions, type Session } from './model'
+import { functions, isSlave, type Session } from './model'
 
 export const formats = {U16:'无符号', I16:'有符号', HEX:'十六进制', BIN:'二进制', Float:'浮点'}
 type Format = keyof typeof formats
@@ -19,7 +19,8 @@ export interface Round {
 }
 
 export const code = (n:number) => n.toString(16).padStart(2,'0').toUpperCase()
-export const fnName = (n:number) => functions[n-1] || '自定义'
+const extraFunctions: Record<number, string> = { 15: '写多个线圈', 16: '写多个保持寄存器' }
+export const fnName = (n:number) => functions[n-1] || extraFunctions[n] || '自定义'
 export const locationText = (t:Round) => t.addr == null ? '—' :
   '地址 '+t.addr+'　'+(t.qty != null ? '数量 '+t.qty : '写入 '+t.value)
 export const direction = (r:LinkEvent) => ({tx:'TX',rx:'RX',timeout:'超时',failed:'发送失败',closed:'断开',peers:''})[r.type]
@@ -39,16 +40,42 @@ export function hasCRC(data:number[]) {
 function decode(t:Round, data:number[], tcp:boolean) {
   const i = tcp ? 7 : 1
   t.fn = data[i]
-  if (!t.fn || t.fn>6) return
-  if (tcp ? data.length!==12 || data[2] || data[3] || data[4] || data[5]!==6
-          : data.length!==8 || !hasCRC(data)) return
-  t.addr = data[i+1]*256+data[i+2]
-  const word = data[i+3]*256+data[i+4]
-  if (t.fn<=4) t.qty = word
-  else t.value = t.fn===5 && (word===65280 || !word) ? (word ? '开':'关') : word
+  if (!t.fn) return
+  if (t.fn >= 1 && t.fn <= 6) {
+    if (tcp ? data.length!==12 || data[2] || data[3] || data[4] || data[5]!==6
+            : data.length!==8 || !hasCRC(data)) return
+    t.addr = data[i+1]*256+data[i+2]
+    const word = data[i+3]*256+data[i+4]
+    if (t.fn<=4) t.qty = word
+    else t.value = t.fn===5 && (word===65280 || !word) ? (word ? '开':'关') : word
+  } else if (t.fn === 15 || t.fn === 16) {
+    if (tcp ? data.length < 13 || data[2] || data[3] || (data[4]*256+data[5]) !== data.length - 6
+            : data.length < 9 || !hasCRC(data)) return
+    t.addr = data[i+1]*256+data[i+2]
+    t.qty = data[i+3]*256+data[i+4]
+  }
 }
 
 export function appendEvent(s:Session, r:LinkEvent) {
+  if (isSlave(s)) {
+    let t = s.rounds.at(-1)
+    if (r.type === 'rx') {
+      if (t?.state === '等待') t.state = '接收'
+      s.rounds.push({ id: s.rounds.length + 1, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
+      t = s.rounds.at(-1)!
+      decode(t, bytes(r.hex), s.protocol === 'TCP')
+    } else if (!t || t.state !== '等待') {
+      s.rounds.push({ id: s.rounds.length + 1, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
+      t = s.rounds.at(-1)!
+    }
+    t.indices.push(s.rows.length)
+    s.rows.push(r)
+    if (r.type === 'tx' && r.status) {
+      t.state = r.status === 'exception' ? '异常' : r.status === 'sent' ? '正常' : '失败'
+      t.response = r.hex || undefined
+    }
+    return
+  }
   let t = s.rounds.at(-1)
   if (!t || t.state!=='等待' || r.type==='tx') {
     s.rounds.push({id:s.rounds.length+1,time:r.time,indices:[],state:r.type==='rx'?'接收':'等待',format:'U16',open:false})

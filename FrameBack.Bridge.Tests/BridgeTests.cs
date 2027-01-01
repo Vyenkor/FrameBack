@@ -13,6 +13,7 @@ public sealed class BridgeTests : IAsyncLifetime
     private readonly DesktopBridge _bridge;
     private readonly ConcurrentDictionary<long, JsonElement> _responses = new();
     private readonly Channel<JsonElement> _events = Channel.CreateUnbounded<JsonElement>();
+    private readonly Channel<JsonElement> _slaveEvents = Channel.CreateUnbounded<JsonElement>();
     private readonly List<string> _window = [];
     private readonly TcpListener _server = new(IPAddress.Loopback, 0);
 
@@ -21,8 +22,11 @@ public sealed class BridgeTests : IAsyncLifetime
         _bridge = new(json =>
         {
             var message = JsonSerializer.Deserialize<JsonElement>(json);
-            if (message.GetProperty("type").GetString() == "event")
+            var type = message.GetProperty("type").GetString();
+            if (type == "event")
                 _events.Writer.TryWrite(message);
+            else if (type == "slave")
+                _slaveEvents.Writer.TryWrite(message);
             else _responses[message.GetProperty("id").GetInt64()] = message;
         }, _window.Add);
         _server.Start();
@@ -296,5 +300,93 @@ public sealed class BridgeTests : IAsyncLifetime
         Assert.Equal(new byte[] { 0x48, 0x49 }, buf[..read]);
 
         await Call(new { id = 7, action = "closeSession", session = "srv1" });
+    }
+
+    [Fact]
+    public async Task BridgeConfiguresEditsResetsAndPushesModbusSlaveState()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        await Call(new { id = 1, action = "create", protocol = "TCP", session = "slv1" });
+        var configured = await Call(new
+        {
+            id = 2,
+            action = "slaveConfig",
+            session = "slv1",
+            slave = new
+            {
+                unitId = 3,
+                coils = 16,
+                discreteInputs = 16,
+                holdingRegisters = 16,
+                inputRegisters = 16,
+                initialValues = new object[]
+                {
+                    new { area = "holdingRegisters", address = 0, value = 123 },
+                    new { area = "coils", address = 1, value = 1 },
+                }
+            }
+        });
+        Assert.Equal(3, configured.GetProperty("unitId").GetInt32());
+        Assert.Equal(123, configured.GetProperty("holdingRegisters")[0].GetInt32());
+        Assert.True(configured.GetProperty("coils")[1].GetBoolean());
+
+        var queried = await Call(new { id = 3, action = "slaveState", session = "slv1" });
+        Assert.Equal(123, queried.GetProperty("holdingRegisters")[0].GetInt32());
+
+        var edited = await Call(new
+        {
+            id = 4,
+            action = "slaveEdit",
+            session = "slv1",
+            edits = new object[] { new { area = "holdingRegisters", address = 0, value = 456 } }
+        });
+        Assert.Equal(456, edited.GetProperty("holdingRegisters")[0].GetInt32());
+
+        var slaveEp = new
+        {
+            protocol = "TCP", role = "slave", ip = "", port = 0, localIp = "127.0.0.1", localPort = port,
+            serial = "", speed = 9600, bits = 8, parity = "无", stop = 1
+        };
+        var gen = await Call(new { id = 5, action = "open", session = "slv1", endpoint = slaveEp });
+
+        using var master = new TcpClient();
+        await master.ConnectAsync(IPAddress.Loopback, port);
+        await Event("peers", "slv1", gen.GetInt32());
+
+        // Master reads holding register 0 -> sees user-edited 456 (0x01C8)
+        byte[] readReq = [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x03, 0x03, 0x00, 0x00, 0x00, 0x01];
+        await master.GetStream().WriteAsync(readReq);
+        var replyBuf = new byte[11];
+        var n = await master.GetStream().ReadAsync(replyBuf).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(11, n);
+        Assert.Equal(new byte[] { 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x03, 0x02, 0x01, 0xC8 }, replyBuf);
+
+        var rxEv = await Event("rx", "slv1", gen.GetInt32());
+        Assert.Equal("00 01 00 00 00 06 03 03 00 00 00 01", rxEv.GetProperty("hex").GetString());
+        var txEv = await Event("tx", "slv1", gen.GetInt32());
+        Assert.Equal("00 01 00 00 00 05 03 03 02 01 C8", txEv.GetProperty("hex").GetString());
+
+        // Master writes holding register 1 = 789 (0x0315) -> Bridge pushes slave state event
+        byte[] writeReq = [0x00, 0x02, 0x00, 0x00, 0x00, 0x06, 0x03, 0x06, 0x00, 0x01, 0x03, 0x15];
+        await master.GetStream().WriteAsync(writeReq);
+        var writeReply = new byte[12];
+        var wn = await master.GetStream().ReadAsync(writeReply).AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(12, wn);
+        Assert.Equal(writeReq, writeReply);
+
+        var pushed = await _slaveEvents.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("slv1", pushed.GetProperty("session").GetString());
+        Assert.Equal(789, pushed.GetProperty("data").GetProperty("holdingRegisters")[1].GetInt32());
+
+        // Reset restores initial values (123 at 0, 0 at 1)
+        var reset = await Call(new { id = 6, action = "slaveReset", session = "slv1" });
+        Assert.Equal(123, reset.GetProperty("holdingRegisters")[0].GetInt32());
+        Assert.Equal(0, reset.GetProperty("holdingRegisters")[1].GetInt32());
+
+        await Call(new { id = 7, action = "closeSession", session = "slv1" });
     }
 }

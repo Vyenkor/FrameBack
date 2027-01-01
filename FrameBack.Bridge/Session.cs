@@ -10,6 +10,7 @@ internal sealed class Session(string protocol)
     private bool _crcSelected;
     public string Protocol { get; } = protocol;
     public Connection? Connection { get; set; }
+    public SlaveDevice Slave { get; } = new();
 
     public Preview Edit(Command command)
     {

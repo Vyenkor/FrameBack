@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { LinkEvent } from './bridge'
 import { bytesToHex, decodeFormat, formatHexAs, nextFormat } from './conversion'
-import type { Session } from './model'
+import { isSlave, type Session } from './model'
 import { hideHint } from './ui'
 import { getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
@@ -67,7 +67,7 @@ const volume = computed(()=>s.rows.reduce((a,r)=>{
   if (r.type==='tx'||r.type==='rx') a[r.type]+=size(r)
   return a
 },{tx:0,rx:0}))
-const codes = computed(()=>[...new Set([1,2,3,4,5,6,...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
+const codes = computed(()=>[...new Set([1,2,3,4,5,6,...(isSlave(s)?[15,16]:[]),...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
 const matches = (t:Round,row:LinkEvent) => matchesRound(state,t,row)
 const visibleRounds = computed(()=>filtered.value?s.rounds.filter(t=>t.indices.some(i=>matches(t,s.rows[i]))):s.rounds)
 const visibleRows = computed(()=>visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))
@@ -425,7 +425,7 @@ onBeforeUnmount(() => {
         <button role="menuitem" @click="chooseSave"><Icon name="plus"/>存入报文库</button>
       </div>
       <div id="records" ref="records" tabindex="0" aria-label="报文记录" @contextmenu="showSaveMenu">
-        <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
+        <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':isSlave(s)?'等待主站请求':'点击下方发送第一条报文' }}</div>
         <template v-else-if="!raw">
           <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :format="state.format" @reuse="emit('reuse',$event)"/>
         </template>

@@ -13,9 +13,11 @@ const shell = () => newTerminal('t', 'PowerShell', 'D:\\新项目\\测试', 1)
 const command = (async () => undefined) as Call
 
 describe('confirmed Graphite reference', () => {
-  it('keeps baud rate in the profile but only shows protocol in device history', () => {
-    expect(historyDetail({mode:'RTU',serial:'COM3',speed:'115200',bits:'8',parity:'无',stop:'1',dtr:false,rts:false})).toBe('RTU')
-    expect(historyDetail({mode:'TCP',ip:'127.0.0.1',port:'502'})).toBe('TCP')
+  it('keeps baud rate in the profile and shows master/slave role in device history', () => {
+    expect(historyDetail({mode:'RTU',serial:'COM3',speed:'115200',bits:'8',parity:'无',stop:'1',dtr:false,rts:false})).toBe('RTU 主站')
+    expect(historyDetail({mode:'RTU',role:'slave',serial:'COM3',speed:'115200',bits:'8',parity:'无',stop:'1',dtr:false,rts:false})).toBe('RTU 从站')
+    expect(historyDetail({mode:'TCP',ip:'127.0.0.1',port:'502'})).toBe('TCP 主站')
+    expect(historyDetail({mode:'TCP',role:'slave',ip:'127.0.0.1',port:'502',localIp:'127.0.0.1',localPort:'5020'})).toBe('TCP 从站')
   })
   const reference = '../Agent/Codex/FrameBack-Graphite.html'
   const lab = fs.existsSync(reference) ? fs.readFileSync(reference, 'utf8') : ''
@@ -71,13 +73,13 @@ it('persists only valid connection fields, keeps 30, and reuses live profiles', 
     setItem: () => {},
   })
   expect(legacy.rows[0]).toMatchObject({ mode: 'RTU', serial: 'COM4', dtr: false, rts: false })
-  const tcpSrv = newSession('srv', 'TCP', { ...parameters(), role: 'server', localIp: '127.0.0.1', localPort: '5020' })
-  expect(validate('TCP', tcpSrv.params)).toBeNull()
-  expect(endpoint(tcpSrv)).toBe('监听 127.0.0.1:5020')
-  expect(validate('TCP', { ...parameters(), role: 'server', localPort: '' })).toEqual({ key: 'localPort', message: '本地端口范围为 1 至 65535' })
+  const tcpSlave = newSession('srv', 'TCP', { ...parameters(), role: 'slave', localIp: '127.0.0.1', localPort: '5020' })
+  expect(validate('TCP', tcpSlave.params)).toBeNull()
+  expect(endpoint(tcpSlave)).toBe('监听 127.0.0.1:5020')
+  expect(validate('TCP', { ...parameters(), role: 'slave', localPort: '' })).toEqual({ key: 'localPort', message: '本地端口范围为 1 至 65535' })
   expect(validate('TCP', { ...parameters(), role: 'client', localIp: 'bad' })).toEqual({ key: 'localIp', message: '请输入有效的本地 IPv4 地址' })
-  list.record(tcpSrv)
-  expect(list.rows[0]).toMatchObject({ mode: 'TCP', role: 'server', localIp: '127.0.0.1', localPort: '5020' })
+  list.record(tcpSlave)
+  expect(list.rows[0]).toMatchObject({ mode: 'TCP', role: 'slave', localIp: '127.0.0.1', localPort: '5020', slaveUnitId: '1' })
   expect(sameProfile(t,restored.rows[0])).toBe(true)
   t.cwd='D:\\elsewhere'
   expect(sameProfile(t,restored.rows[0])).toBe(false)

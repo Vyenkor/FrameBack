@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FrameBack.Protocol;
 using FrameBack.Transport;
 
 namespace FrameBack.Bridge;
@@ -9,7 +10,7 @@ public sealed class DesktopBridge : IAsyncDisposable
     private readonly Action<string> post;
     private readonly Action<string> window;
     private readonly Func<string, Task<string?>>? browseDirectory;
-    private readonly Func<Endpoint, Action<LinkEvent>, CancellationToken, Task<Link>> openLink;
+    private readonly Func<Endpoint, Action<LinkEvent>, CancellationToken, SlaveDevice?, Action<SlaveSnapshot>?, Task<Link>> openLink;
     private readonly object _gate = new();
     private readonly Dictionary<string, Session> _sessions = [];
     private readonly Dictionary<string, TerminalSession> _terminals = [];
@@ -29,7 +30,10 @@ public sealed class DesktopBridge : IAsyncDisposable
         this.post = post;
         this.window = window;
         this.browseDirectory = browseDirectory;
-        this.openLink = openLink ?? ((endpoint, publish, token) => Link.OpenAsync(endpoint, publish, token));
+        this.openLink = openLink is not null
+            ? (endpoint, publish, token, _, _) => openLink(endpoint, publish, token)
+            : (endpoint, publish, token, slave, onSlaveChanged) =>
+                Link.OpenAsync(endpoint, publish, token, slave: slave, onSlaveChanged: onSlaveChanged);
     }
 
     // post only enqueues on the UI thread. Never wait on WebView from a link callback.
@@ -150,6 +154,23 @@ public sealed class DesktopBridge : IAsyncDisposable
                     throw new InvalidOperationException("请先打开串口");
                 if (cmd.Dtr is null || cmd.Rts is null) throw new ArgumentException("请提供 DTR 和 RTS 状态");
                 return SignalsAsync(cmd, current, cmd.Dtr.Value, cmd.Rts.Value);
+            case "slaveState":
+                Reply(cmd, session.Slave.Snapshot());
+                return Task.CompletedTask;
+            case "slaveConfig":
+                if (cmd.Slave is null) throw new ArgumentException("请提供从站配置");
+                if (session.Protocol == "RTU" && cmd.Slave.UnitId is < 1 or > 247)
+                    throw new ArgumentException("RTU 从站站号范围为 1 至 247");
+                Reply(cmd, session.Slave.Configure(cmd.Slave));
+                return Task.CompletedTask;
+            case "slaveReset":
+                Reply(cmd, session.Slave.Reset());
+                return Task.CompletedTask;
+            case "slaveEdit":
+                if (cmd.Edits is null || cmd.Edits.Length == 0)
+                    throw new ArgumentException("请提供要修改的数据项");
+                Reply(cmd, session.Slave.SetValues(cmd.Edits));
+                return Task.CompletedTask;
             case "send":
                 if (current?.Link is null || current.Generation != cmd.Generation)
                     throw new InvalidOperationException(session.Protocol == "TCP" ? "请先连接" : "请先打开串口");
@@ -219,6 +240,7 @@ public sealed class DesktopBridge : IAsyncDisposable
         Link opened;
         try
         {
+            var isSlave = cmd.Endpoint!.IsSlave;
             opened = await openLink(cmd.Endpoint!, data =>
             {
                 lock (_gate)
@@ -228,7 +250,14 @@ public sealed class DesktopBridge : IAsyncDisposable
                     if (connection.Link is null) connection.Early.Add(data);
                     else Publish(cmd.Session, session, connection, data);
                 }
-            }, token).ConfigureAwait(false);
+            }, token, isSlave ? session.Slave : null, isSlave ? snapshot =>
+            {
+                lock (_gate)
+                {
+                    if (!_disposed && session.Connection == connection)
+                        post(Message.Slave(cmd.Session, snapshot));
+                }
+            } : null).ConfigureAwait(false);
         }
         catch
         {
