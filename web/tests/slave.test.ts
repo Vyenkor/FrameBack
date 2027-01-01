@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Call, SlaveConfig, SlaveSnapshot } from '../src/bridge'
 import { Controller, buildSlaveConfig, isSlave, modeLabel, newSession, parameters, validate } from '../src/model'
-import { SessionHistory, historyDetail } from '../src/history'
+import { SessionHistory, historyDetail, sameProfile } from '../src/history'
 import { appendEvent, fnName } from '../src/transactions'
 
 function makeSnapshot(overrides: Partial<SlaveSnapshot> = {}): SlaveSnapshot {
@@ -135,6 +135,12 @@ describe('Modbus TCP/RTU slave mode', () => {
       holdingRegisters: 32,
       initialValues: [{ area: 'holdingRegisters', address: 1, value: 555 }],
     })
+
+    rtuSlave.params.slaveInitialValues = [{ area: 'holdingRegisters', address: 2, value: 777 }]
+    history.record(rtuSlave)
+    expect(history.rows).toHaveLength(1)
+    expect('slaveInitialValues' in history.rows[0] ? history.rows[0].slaveInitialValues : []).toEqual([{ area: 'holdingRegisters', address: 2, value: 777 }])
+    expect(sameProfile(rtuSlave, history.rows[0])).toBe(true)
 
     // Legacy TCP server profile is migrated to TCP slave
     const legacy = new SessionHistory({

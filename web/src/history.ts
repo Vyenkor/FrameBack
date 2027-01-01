@@ -96,8 +96,14 @@ function snapshot(s: WorkSession) {
   return 'params' in s ? profile({ mode: s.protocol, ...s.params }) :
     profile({ mode: s.protocol, title: s.title, cwd: s.cwd })
 }
+function identityProfile(data: Profile | undefined) {
+  if (!data || (data.mode !== 'TCP' && data.mode !== 'RTU') || data.role !== 'slave') return data
+  const copy: Record<string, unknown> = { ...data }
+  delete copy.slaveInitialValues
+  return copy
+}
 export function sameProfile(s: WorkSession, saved: SavedSession) {
-  return JSON.stringify(snapshot(s)) === JSON.stringify(profile(saved))
+  return JSON.stringify(identityProfile(snapshot(s))) === JSON.stringify(identityProfile(profile(saved)))
 }
 export const historyName = (a: Profile) => a.mode === 'TCP'
   ? (a.role === 'slave' || a.role === 'server' ? '监听 ' + (a.localIp || '0.0.0.0') + ':' + a.localPort : a.ip + ':' + a.port)
