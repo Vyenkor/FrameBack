@@ -29,6 +29,7 @@ const browser = await chromium.launch({ headless: true, executablePath })
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await page.addInitScript(() => {
+    localStorage.setItem('FrameBack.autoConnect', 'no')
     const listeners = []
     const slaves = new Map()
     const makeSnapshot = (cfg) => ({

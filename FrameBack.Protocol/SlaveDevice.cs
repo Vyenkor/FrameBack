@@ -31,13 +31,8 @@ public sealed record SlaveProcessResult(
     public bool IsException => ExceptionCode.HasValue;
 }
 
-/// <summary>
-/// Thread-safe Modbus slave domain model supporting coils, discrete inputs,
-/// holding registers, and input registers across one or more unit IDs.
-/// </summary>
 public sealed class SlaveDevice
 {
-    public const int DefaultAreaSize = 100;
     public const int MaxAreaSize = 65536;
 
     public const byte ExceptionIllegalFunction = 0x01;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { SlaveArea } from './bridge'
 import { describe, type Controller, type Session } from './model'
 import PanelGrip from './PanelGrip.vue'
@@ -23,6 +23,10 @@ const search = ref('')
 const error = ref('')
 const busy = ref(false)
 const drafts = ref<Record<number, string>>({})
+
+onMounted(() => {
+  if (!s.slave) void props.controller.syncSlaveConfig(s).catch(e => error.value = describe(e))
+})
 
 const activeMeta = computed(() => areas.find(a => a.id === area.value) ?? areas[2])
 const values = computed<(boolean | number)[]>(() => s.slave ? s.slave[area.value] : [])
