@@ -7,29 +7,38 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FrameBack.Bridge;
 
-// Each terminal owns one Windows job. Both output handles share one pipe so
+// The outer job owns the session. Both output handles share one pipe so
 // diagnostics cannot arrive after the prompt that completes their command.
 internal sealed class ShellProcess : IDisposable
 {
-    private readonly SafeFileHandle _job;
+    private SafeFileHandle _job;
     public AnonymousPipeServerStream Input { get; }
     public AnonymousPipeServerStream Output { get; }
     public Process Process { get; }
 
-    public ShellProcess(string executable, string arguments, string directory)
+    public static SafeFileHandle CreateSessionJob()
+    {
+        var job = CreateJobObjectW(0, null);
+        if (job.IsInvalid) throw new Win32Exception();
+        const int extendedLimits = 9;
+        const uint killOnJobClose = 0x2000;
+        var limits = new JobLimits { Flags = killOnJobClose };
+        if (SetInformationJobObject(job, extendedLimits, ref limits, Marshal.SizeOf<JobLimits>()))
+            return job;
+        var error = new Win32Exception();
+        job.Dispose();
+        throw error;
+    }
+
+    public ShellProcess(SafeFileHandle session, string executable, string arguments, string directory)
     {
         _job = CreateJobObjectW(0, null);
         if (_job.IsInvalid) throw new Win32Exception();
         try
         {
-            const int extendedLimits = 9;
-            const uint killOnJobClose = 0x2000;
-            var limits = new JobLimits { Flags = killOnJobClose };
-            if (!SetInformationJobObject(_job, extendedLimits, ref limits, Marshal.SizeOf<JobLimits>()))
-                throw new Win32Exception();
             Input = new(PipeDirection.Out, HandleInheritability.Inheritable);
             Output = new(PipeDirection.In, HandleInheritability.Inheritable);
-            Process = Start(executable, arguments, directory);
+            Process = Start(session, executable, arguments, directory);
             Input.DisposeLocalCopyOfClientHandle();
             Output.DisposeLocalCopyOfClientHandle();
         }
@@ -40,17 +49,79 @@ internal sealed class ShellProcess : IDisposable
         }
     }
 
-    public void Stop() => _job.Dispose();
+    // A surviving child belongs to an earlier command. Nest the interpreter
+    // in an empty job *before* writing the next line. The earlier child and all
+    // its future descendants stay in the parent, even if process IDs are reused.
+    public void IsolateCommand()
+    {
+        const int basicAccounting = 1;
+        if (!QueryInformationJobObject(_job, basicAccounting, out var info, Marshal.SizeOf<Accounting>(), 0))
+            throw new Win32Exception();
+        if (info.ActiveProcesses <= 1) return;
+        var next = CreateJobObjectW(0, null);
+        if (next.IsInvalid || !AssignProcessToJobObject(next, Process.SafeHandle))
+        {
+            var error = new Win32Exception();
+            next.Dispose();
+            throw error;
+        }
+        // Only the outer session job has KILL_ON_JOB_CLOSE.
+        _job.Dispose();
+        _job = next;
+    }
+
+    public void InterruptCmd()
+    {
+        if (!TerminateJobObject(_job, 1)) throw new Win32Exception();
+    }
+
+    // Stopping a PowerShell pipeline cancels Start-Process -Wait's wait, but
+    // its executable can survive. Only clean up after the pipeline has stopped,
+    // so terminating a native command cannot unblock the rest of the line.
+    public bool StopPowerShellChildren()
+    {
+        const int processIdList = 3, moreData = 234;
+        const uint terminate = 1, queryLimitedInformation = 0x1000;
+        var deadline = Environment.TickCount64 + 1500;
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST has two DWORDs followed by ULONG_PTRs.
+        var buffer = new byte[8 + 16 * nint.Size];
+        do
+        {
+            if (!QueryInformationJobObject(_job, processIdList, buffer, buffer.Length, 0))
+            {
+                if (Marshal.GetLastWin32Error() != moreData || buffer.Length >= 1024 * 1024) return false;
+                Array.Resize(ref buffer, buffer.Length * 2);
+                continue;
+            }
+            var assigned = BitConverter.ToInt32(buffer, 0);
+            var listed = BitConverter.ToInt32(buffer, 4);
+            var pending = listed < assigned;
+            foreach (var id in MemoryMarshal.Cast<byte, nint>(buffer.AsSpan(8))[..listed])
+            {
+                if (id == Process.Id) continue;
+                pending = true;
+                // A PID can be reused after enumeration. Check job membership and
+                // terminate through the same handle. Never signal an unverified PID.
+                using var handle = OpenProcess(terminate | queryLimitedInformation, false, (int)id);
+                if (!handle.IsInvalid && IsProcessInJob(handle, _job, out bool member) && member)
+                    TerminateProcess(handle, 1);
+            }
+            if (!pending) return true;
+            // Termination is asynchronous. Recheck for descendants born during cleanup.
+            Thread.Sleep(10);
+        } while (Environment.TickCount64 < deadline);
+        return false;
+    }
 
     public void Dispose()
     {
-        Stop();
+        _job.Dispose();
         Process?.Dispose();
         Input?.Dispose();
         Output?.Dispose();
     }
 
-    private Process Start(string executable, string arguments, string directory)
+    private Process Start(SafeFileHandle session, string executable, string arguments, string directory)
     {
         const int useStandardHandles = 0x100;
         const int handleList = 0x20002;
@@ -90,7 +161,7 @@ internal sealed class ShellProcess : IDisposable
             {
                 // Assign before the first instruction: even a short-lived shell
                 // cannot leave a grandchild running outside the job.
-                if (!AssignProcessToJobObject(_job, info.Process)) throw new Win32Exception();
+                if (!AssignProcessToJobObject(session, info.Process) || !AssignProcessToJobObject(_job, info.Process)) throw new Win32Exception();
                 process = Process.GetProcessById(info.ProcessId);
                 _ = process.SafeHandle;
                 if (ResumeThread(info.Thread) == uint.MaxValue) throw new Win32Exception();
@@ -146,6 +217,26 @@ internal sealed class ShellProcess : IDisposable
         public nuint ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Accounting
+    {
+        public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
+        public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
+    }
+
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting info, int size, nint returned);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, [Out] byte[] info, int size, nint returned);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int processId);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, out bool member);
+    [DllImport(Kernel)]
+    private static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+
     private const string Kernel = "kernel32.dll";
     [DllImport(Kernel, SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern SafeFileHandle CreateJobObjectW(nint security, string? name);
@@ -153,6 +244,8 @@ internal sealed class ShellProcess : IDisposable
     private static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref JobLimits limits, int size);
     [DllImport(Kernel, SetLastError = true)]
     private static extern bool AssignProcessToJobObject(SafeFileHandle job, nint process);
+    [DllImport(Kernel, SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
     [DllImport(Kernel, SetLastError = true)]
     private static extern bool InitializeProcThreadAttributeList(nint list, int count, int flags, ref nint size);
     [DllImport(Kernel, SetLastError = true)]

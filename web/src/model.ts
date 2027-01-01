@@ -367,8 +367,10 @@ export class Controller {
       if (!s.follow && matchesRound(getMessageTableState(s), s.rounds.at(-1)!, event)) s.unread = true
       if (event.type === 'tx') { s.tx++; recordSeriesWrite(s, event.hex) }
       if (event.type === 'rx') s.rx++
-      if (event.status) {
+      // Each server dispatch starts at 'waiting'. Keep its first failure across all peer writes.
+      if (event.status && !(isServer(s) && s.result === 'failed')) {
         s.result = event.status
+        if (isServer(s) && event.status === 'failed') stopSeries(s, 'failed')
         // A write reminder belongs to the success indicator. A row note is
         // reserved for device exceptions, ambiguous data and failed requests.
         s.resultNote = event.status === 'reply'

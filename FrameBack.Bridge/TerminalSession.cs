@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace FrameBack.Bridge;
 
@@ -32,9 +33,12 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
     private readonly string _marker = "FB" + Guid.NewGuid().ToString("N");
     private readonly Encoding _encoding = ShellEncoding(protocol);
     private Task _lifetime = Task.CompletedTask;
-    private Stream? _input;
+    private readonly object _gate = new();
+    private ShellProcess? _child;
+    private EventWaitHandle? _signal;
+    private TaskCompletionSource? _running;
+    private ShellProcess? _interrupted;
     private string _cwd = "";
-    private int _running;
     private volatile bool _exited;
 
     [DllImport("kernel32.dll")]
@@ -61,7 +65,7 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
     public async Task SubmitAsync(string? text)
     {
         if (_exited || _stop.IsCancellationRequested) throw new InvalidOperationException("终端已退出");
-        if (!_ready.Task.IsCompletedSuccessfully || _input is null)
+        if (!_ready.Task.IsCompletedSuccessfully)
             throw new InvalidOperationException("终端正在启动");
         if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("请输入命令");
         if (text.IndexOfAny(['\r', '\n', '\0', '\u001a', '\u0085', '\u2028', '\u2029']) >= 0)
@@ -73,23 +77,56 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             throw new ArgumentException("当前 CMD 代码页无法表示这些字符，请使用 PowerShell");
         }
         if (!_powershell && bytes.Length - 2 > 8191) throw new ArgumentException("CMD 命令过长");
-        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
-            throw new InvalidOperationException("命令正在运行");
-        try { await _input.WriteAsync(bytes).ConfigureAwait(false); }
+        ShellProcess child;
+        TaskCompletionSource command;
+        lock (_gate)
+        {
+            if (_running != null) throw new InvalidOperationException("命令正在运行");
+            child = _child ?? throw new InvalidOperationException("终端已退出");
+            try { child.IsolateCommand(); }
+            catch (Win32Exception ex) { throw new IOException($"无法隔离 {protocol} 命令，未执行", ex); }
+            command = _running = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        try { await child.Input.WriteAsync(bytes).ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
+            lock (_gate)
+                if (command != _running || _interrupted != null) return;
             _stop.Cancel();
             throw new IOException("终端输入已关闭", ex);
         }
     }
 
-    private ShellProcess Launch()
+    public async Task InterruptAsync()
     {
-        var directory = ResolveDirectory(initialDirectory);
+        Task completed;
+        lock (_gate)
+        {
+            if (_running == null) return;
+            if (_interrupted == null && _child != null)
+            {
+                try
+                {
+                    if (_powershell) _signal!.Set();
+                    else _child.InterruptCmd();
+                }
+                catch (Win32Exception ex) { throw new IOException("无法中断该命令", ex); }
+                _interrupted = _child;
+            }
+            completed = _running.Task;
+        }
+        // Only a prompt (or exit) confirms completion. A blocking native call
+        // in a PowerShell cmdlet can take time to respond to pipeline stop.
+        try { await completed.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+        catch (TimeoutException) { throw new TimeoutException("仍在等待中断，如需强制停止请关闭会话"); }
+    }
+
+    private ShellProcess Launch(SafeFileHandle session, string directory)
+    {
         var system = Environment.SystemDirectory;
         if (_powershell)
         {
-            // One runspace, one submitted line at a time. Dot-sourcing preserves
+            // One persistent user runspace. Dot-sourcing preserves
             // shell variables, functions and location. No user text is placed on
             // the process command line or interpolated into the bootstrap.
             var script = $$"""
@@ -102,20 +139,52 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                 $writer.AutoFlush = $true
                 [Console]::SetOut($writer)
                 [Console]::SetError($writer)
-                $ProgressPreference = 'SilentlyContinue'
-                while ($true) {
-                    [Console]::Write('{{_marker}}:' + $PWD.Path + ':{{_marker}}')
-                    $__framebackLine = [Console]::ReadLine()
-                    if ($null -eq $__framebackLine) { break }
-                    try {
-                        . ([ScriptBlock]::Create($__framebackLine)) *>&1 | ForEach-Object {
+                # The controller waits outside the user runspace so it can stop
+                # the active pipeline before any subsequent statements run.
+                $signal = [Threading.EventWaitHandle]::OpenExisting('{{_marker}}')
+                $rs = [RunspaceFactory]::CreateRunspace($Host)
+                $rs.Open()
+                $rs.SessionStateProxy.Path.SetLocation($PWD.Path) | Out-Null
+                $rs.SessionStateProxy.SetVariable('ProgressPreference', 'SilentlyContinue')
+                $rs.SessionStateProxy.SetVariable('OutputEncoding', $OutputEncoding)
+                $wrapper = @'
+                $global:__framebackDone = $false
+                try {
+                    # Give top-level break and continue a loop target so they reach the completion flag.
+                    do {
+                        . ([ScriptBlock]::Create($args[0])) *>&1 | ForEach-Object {
                             if ($_ -is [Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ }
                         } | Out-Default
-                    }
-                    catch { [Console]::WriteLine($_.Exception.Message) }
+                    } while ($false)
                 }
+                catch { [Console]::WriteLine($_.Exception.Message) }
+                $global:__framebackDone = $true
+                '@
+                $stopped = ''
+                while ($true) {
+                    [Console]::Write('{{_marker}}:' + $stopped + $rs.SessionStateProxy.Path.CurrentLocation.Path + ':{{_marker}}')
+                    $stopped = ''
+                    $line = [Console]::ReadLine()
+                    if ($null -eq $line) { break }
+                    if ($signal.WaitOne(0)) { $stopped = [char]3; continue }
+                    $pipeline = [PowerShell]::Create()
+                    $pipeline.Runspace = $rs
+                    try {
+                        $null = $pipeline.AddScript($wrapper, $false).AddArgument($line)
+                        $result = $pipeline.BeginInvoke()
+                        $handles = [Threading.WaitHandle[]]@($result.AsyncWaitHandle, $signal)
+                        if ([Threading.WaitHandle]::WaitAny($handles) -eq 1) { $pipeline.Stop() }
+                        try { $null = $pipeline.EndInvoke($result) }
+                        catch [Management.Automation.PipelineStoppedException] { $stopped = [char]3; continue }
+                        # An explicit exit sets the host exit code and skips the wrapper tail.
+                        if (!$rs.SessionStateProxy.GetVariable('__framebackDone')) { break }
+                    }
+                    finally { $pipeline.Dispose() }
+                }
+                $rs.Dispose()
+                $signal.Dispose()
                 """;
-            return new(Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe"),
+            return new(session, Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe"),
                 $"-NoLogo -NoProfile -NonInteractive -Command \"{script}\"", directory);
         }
         if (directory.StartsWith(@"\\", StringComparison.Ordinal))
@@ -126,29 +195,68 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
             throw new ArgumentException("当前 CMD 代码页无法表示工作目录，请使用 PowerShell");
         }
         var setup = GetOEMCP() == 65001 ? $"\"{system}\\chcp.com\" 936>nul & " : "";
-        return new(Path.Combine(system, "cmd.exe"),
+        return new(session, Path.Combine(system, "cmd.exe"),
             $"/D /Q /V:OFF /S /K \"{setup}prompt {_marker}:$P:{_marker}\"", directory);
+    }
+
+    private ShellProcess RestartCmd(SafeFileHandle session, string directory)
+    {
+        foreach (var path in new[] { directory, DefaultDirectory }.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(path)) continue;
+            try { return Launch(session, path); }
+            catch (Exception ex) when (!_stop.IsCancellationRequested &&
+                ex is ArgumentException or Win32Exception)
+            {
+                // CMD may reject the path, or it may disappear during CreateProcess.
+            }
+        }
+        return Launch(session, Path.GetPathRoot(Environment.SystemDirectory)!);
     }
 
     private async Task RunAsync(Action<TerminalEvent> publish)
     {
         var reason = "终端已退出";
+        var drains = new List<Task>();
         try
         {
-            using var child = Launch();
-            _input = child.Input;
-            using var stop = _stop.Token.Register(child.Stop);
-            var read = Task.Factory.StartNew(() => Read(child.Output, publish),
-                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            var exit = child.Process.WaitForExitAsync();
-            await Task.WhenAny(exit, read).ConfigureAwait(false);
-            if (read.IsFaulted) child.Stop();
-            await exit.ConfigureAwait(false);
-            // Descendants may still hold copies of stdout. Close the job before
-            // waiting for the final buffered characters and end-of-file.
-            child.Stop();
-            await read.ConfigureAwait(false);
-            reason = $"终端已退出，退出代码 {child.Process.ExitCode}";
+            using var session = ShellProcess.CreateSessionJob();
+            using var signal = _powershell ? new EventWaitHandle(false, EventResetMode.ManualReset, _marker) : null;
+            _signal = signal;
+            using var stop = _stop.Token.Register(session.Dispose);
+            var directory = ResolveDirectory(initialDirectory);
+            while (!_stop.IsCancellationRequested)
+            {
+                var child = _ready.Task.IsCompletedSuccessfully
+                    ? RestartCmd(session, directory) : Launch(session, directory);
+                lock (_gate) _child = child;
+                var read = Task.Factory.StartNew(() => Read(child, publish),
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                var exit = child.Process.WaitForExitAsync();
+                await Task.WhenAny(exit, read).ConfigureAwait(false);
+                if (read.IsFaulted) session.Dispose();
+                await exit.ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (!_powershell && _interrupted == child && !_stop.IsCancellationRequested && !read.IsFaulted)
+                    {
+                        _child = null;
+                        directory = _cwd;
+                        // A previous background process may still own stdout.
+                        // Drain that pipe separately until it or the session exits.
+                        drains.RemoveAll(task => task.IsCompletedSuccessfully);
+                        drains.Add(DisposeAfterReadAsync(child, read));
+                        continue;
+                    }
+                }
+                session.Dispose();
+                using (child)
+                {
+                    await read.ConfigureAwait(false);
+                    reason = $"终端已退出，退出代码 {child.Process.ExitCode}";
+                }
+                break;
+            }
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException
             or UnauthorizedAccessException or ArgumentException)
@@ -157,26 +265,46 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
         }
         finally
         {
-            _exited = true;
+            // Closing the session job ends the last inherited writers. Finish
+            // delivering their output before publishing the terminal exit.
+            await Task.WhenAll(drains).ConfigureAwait(false);
+            lock (_gate)
+            {
+                _child = null;
+                _interrupted = null;
+                _exited = true;
+                _running?.TrySetResult();
+                _running = null;
+            }
             if (_stop.IsCancellationRequested) reason = "终端已停止";
             if (!_ready.TrySetException(new IOException(reason)))
                 publish(new("exit", reason, _cwd));
         }
     }
 
-    // The prompt is a per-process delimiter. Keep only a partial delimiter or
+    private static async Task DisposeAfterReadAsync(ShellProcess child, Task read)
+    {
+        using (child)
+        {
+            try { await read.ConfigureAwait(false); }
+            catch (IOException) { } // The interrupted shell no longer owns the session.
+        }
+    }
+
+    // The prompt is a per-session delimiter. Keep only a partial delimiter or
     // path across reads, and stream the rest even if no newline was printed.
-    private void Read(Stream output, Action<TerminalEvent> publish)
+    private void Read(ShellProcess child, Action<TerminalEvent> publish)
     {
         var prefix = (_powershell ? "" : "\r\n") + _marker + ":";
         var suffix = ":" + _marker;
-        using var reader = new StreamReader(output, _encoding, false, 4096, leaveOpen: true);
+        using var reader = new StreamReader(child.Output, _encoding, false, 4096, leaveOpen: true);
         var buffer = new char[4096];
         var pending = "";
+        bool firstPrompt = true;
         void Output(string value)
         {
-            if (_ready.Task.IsCompletedSuccessfully && value.Length > 0)
-                publish(new("output", value, _cwd));
+            if (!firstPrompt && value.Length > 0 && !_stop.IsCancellationRequested)
+                publish(new("output", value, Volatile.Read(ref _cwd)));
         }
 
         int count;
@@ -203,10 +331,42 @@ internal sealed class TerminalSession(string protocol, string? initialDirectory)
                     if (pending.Length > 32768 + prefix.Length) throw new IOException("工作目录过长");
                     break;
                 }
-                _cwd = pending[prefix.Length..end];
+                var directory = pending[prefix.Length..end];
                 pending = pending[(end + suffix.Length)..];
-                if (!_ready.TrySetResult(_cwd) && Interlocked.Exchange(ref _running, 0) == 1)
-                    publish(new("done", "", _cwd));
+                // ETX is an acknowledgement from the controller. A late Ctrl+C
+                // for a completed line must not kill its background processes.
+                bool stopped = _powershell && directory.StartsWith('\u0003');
+                bool childrenStopped = true;
+                if (stopped)
+                {
+                    directory = directory[1..];
+                    bool requested;
+                    lock (_gate) requested = _interrupted == child;
+                    if (requested) childrenStopped = child.StopPowerShellChildren();
+                }
+                string notice;
+                lock (_gate)
+                {
+                    if (_child != child || (!_powershell && _interrupted == child)) continue;
+                    firstPrompt = false;
+                    var previousDirectory = _cwd;
+                    _cwd = directory;
+                    if (_ready.TrySetResult(_cwd) || _running == null) continue;
+                    notice = stopped ? "^C\r\n" : "";
+                    if (!childrenStopped)
+                        notice += "部分子进程可能仍在运行，请关闭会话以结束它们。\r\n";
+                    if (!_powershell && _interrupted != null)
+                    {
+                        notice = "^C\r\nCMD 已重新启动，临时环境变量已重置。\r\n";
+                        if (!directory.Equals(previousDirectory, StringComparison.OrdinalIgnoreCase))
+                            notice += $"原工作目录不可用，已切换到 {directory}。\r\n";
+                    }
+                    _signal?.Reset();
+                    _interrupted = null;
+                    _running.TrySetResult();
+                    _running = null;
+                }
+                publish(new("done", notice, directory));
             }
         }
         Output(pending);
