@@ -149,6 +149,10 @@ function normalizeRule(rule: SlaveDataRule) {
   if (!kinds.some(([kind]) => kind === rule.kind)) rule.kind = kinds[0][0]
   if (rule.endAddress < rule.startAddress) rule.endAddress = rule.startAddress
 }
+function togglePolicy() {
+  policyOpen.value = !policyOpen.value
+  if (policyOpen.value && s.slaveHeight < 390) s.slaveHeight = 390
+}
 function addRule() {
   const ruleArea = area.value === 'coils' ? 'Coils' : area.value === 'discreteInputs' ? 'DiscreteInputs'
     : area.value === 'inputRegisters' ? 'InputRegisters' : 'HoldingRegisters'
@@ -223,7 +227,7 @@ async function reset() {
           <input id="slaveAddrSearch" v-model="search" type="search" placeholder="按地址筛选" aria-label="按地址筛选">
         </label>
         <button id="slavePolicyToggle" type="button" class="lite" :aria-expanded="policyOpen"
-          @click="policyOpen = !policyOpen"><Icon name="options" />策略</button>
+          @click="togglePolicy"><Icon name="options" />策略</button>
         <button id="slaveReset" type="button" class="lite" :disabled="busy || !s.slave"
           data-tip="恢复为当前会话保存的初始值" @click="reset"><Icon name="reset" />重置</button>
       </div>

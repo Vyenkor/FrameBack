@@ -70,8 +70,9 @@
 .responsePolicy select,.responsePolicy input,.ruleRow select,.ruleRow input{
   height:26px;border:1px solid #cbd0d7;border-radius:5px;background:white;padding:0 6px;font-size:12px
 }
-.ruleRow input{width:64px}.ruleRow select{min-width:88px}.responsePolicy input{width:76px}
+.ruleRow input{width:64px}.ruleRow select{width:108px}.responsePolicy input{width:76px}.responsePolicy select{width:132px}
 .policyCheck{flex-direction:row !important;align-items:center;height:26px;color:#333842 !important;font-size:12px !important}
+.policyCheck input[type=checkbox]{width:15px;height:15px;padding:0;margin:0;flex:none;accent-color:var(--blue)}
 .ruleHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ruleHead strong{font-size:12px;color:#343943}.ruleHead button,.ruleRow button{height:26px;padding:0 7px;font-size:12px}
 .policyEmpty{padding:4px 0;font-size:12px}

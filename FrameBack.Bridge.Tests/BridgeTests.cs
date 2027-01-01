@@ -101,6 +101,28 @@ public sealed class BridgeTests : IAsyncLifetime
         await Call(new { id = 8, action = "preview", session = "s1" }, "会话已关闭");
     }
 
+    [Fact]
+    public async Task SlavePolicyRejectsInvalidRtuStation()
+    {
+        await Call(new { id = 1, action = "create", protocol = "RTU", session = "rtupol" });
+        await Call(new
+        {
+            id = 2,
+            action = "slavePolicy",
+            session = "rtupol",
+            slave = new
+            {
+                unitId = 0,
+                coils = 1,
+                discreteInputs = 1,
+                holdingRegisters = 1,
+                inputRegisters = 1,
+                response = new { mode = "Normal", delayMilliseconds = 0, exceptionCode = 2, writeProtect = false }
+            }
+        }, "RTU 从站站号范围为 1 至 247");
+        await Call(new { id = 3, action = "closeSession", session = "rtupol" });
+    }
+
     private async Task<TcpClient> Connect()
     {
         await Call(new { id = 1, action = "create", protocol = "TCP", session = "s1" });

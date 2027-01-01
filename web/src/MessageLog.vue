@@ -111,7 +111,7 @@ function clearLog() {
   clearFilters(true)
   emit('notice','已清空报文',()=>{
     for(const t of s.rounds) {
-      t.id+=rounds.length
+      t.id+=nextRound
       t.indices=t.indices.map(i=>i+rows.length)
     }
     if(!s.rounds.length && !s.busy && !s.series) Object.assign(s,{series,result,resultNote})
