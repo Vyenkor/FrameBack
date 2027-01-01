@@ -1,5 +1,6 @@
 import type { LinkEvent } from './bridge'
 import { functions, isSlave, type Session } from './model'
+import { decodeReadResponse, updateMonitor } from './monitor'
 
 export const formats = {U16:'无符号', I16:'有符号', HEX:'十六进制', BIN:'二进制', Float:'浮点'}
 type Format = keyof typeof formats
@@ -56,16 +57,35 @@ function decode(t:Round, data:number[], tcp:boolean) {
   }
 }
 
+
+export const transactionRetention = 1000
+
+// rounds/rows are owned here. Prune whole old transactions and shift row indices
+// atomically so filtering, raw rows, comparison and expanded rounds stay aligned.
+export function pruneTransactions(s: Session, limit = transactionRetention) {
+  if (s.rounds.length <= limit) return 0
+  const remove = s.rounds.length - limit
+  const first = s.rounds[remove]
+  const shift = first?.indices[0] ?? 0
+  s.rounds.splice(0, remove)
+  if (!shift) return 0
+  s.rows.splice(0, shift)
+  for (const round of s.rounds)
+    round.indices = round.indices.map(index => index - shift).filter(index => index >= 0)
+  return shift
+}
+
 export function appendEvent(s:Session, r:LinkEvent) {
+  s.logSeq++
   if (isSlave(s)) {
     let t = s.rounds.at(-1)
     if (r.type === 'rx') {
       if (t?.state === '等待') t.state = '接收'
-      s.rounds.push({ id: s.rounds.length + 1, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
+      s.rounds.push({ id: ++s.nextRound, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
       t = s.rounds.at(-1)!
       decode(t, bytes(r.hex), s.protocol === 'TCP')
     } else if (!t || t.state !== '等待') {
-      s.rounds.push({ id: s.rounds.length + 1, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
+      s.rounds.push({ id: ++s.nextRound, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
       t = s.rounds.at(-1)!
     }
     t.indices.push(s.rows.length)
@@ -74,17 +94,17 @@ export function appendEvent(s:Session, r:LinkEvent) {
       t.state = r.status === 'exception' ? '异常' : r.status === 'sent' ? '正常' : '失败'
       t.response = r.hex || undefined
     }
-    return
+    return pruneTransactions(s)
   }
   let t = s.rounds.at(-1)
   if (!t || t.state!=='等待' || r.type==='tx') {
-    s.rounds.push({id:s.rounds.length+1,time:r.time,indices:[],state:r.type==='rx'?'接收':'等待',format:'U16',open:false})
+    s.rounds.push({id:++s.nextRound,time:r.time,indices:[],state:r.type==='rx'?'接收':'等待',format:'U16',open:false})
     t = s.rounds.at(-1)!
     if (r.type==='tx') decode(t,bytes(r.hex),s.protocol==='TCP')
   }
   t.indices.push(s.rows.length)
   s.rows.push(r)
-  if (t.state==='接收' || !r.status) return
+  if (t.state==='接收' || !r.status) return pruneTransactions(s)
   t.ms = r.elapsedMs ?? undefined
   if (r.status==='sent') {
     t.state = '正常'
@@ -92,20 +112,25 @@ export function appendEvent(s:Session, r:LinkEvent) {
     t.state = r.type==='rx' && !r.matchedHex && t.addr==null && s.rows[t.indices[0]].hex===r.hex ? '回显' : '正常'
     t.response = r.matchedHex ?? undefined
   } else t.state = r.status==='exception'?'异常':r.status==='timeout'?'超时':'失败'
+  if (t.state==='正常' && r.status==='reply') updateMonitor(s.monitor,t,s.protocol==='TCP',r.time)
+  return pruneTransactions(s)
 }
 
 export function registers(t:Round, tcp:boolean) {
-  if (!t.response || t.state!=='正常' || !t.qty || t.addr==null || (t.fn!==3 && t.fn!==4)) return []
-  const data = bytes(t.response), start = tcp ? 9 : 3
-  if (data[start-1]!==t.qty*2 || data.length!==start+t.qty*2+(tcp?0:2)) return []
-  const view = new DataView(Uint8Array.from(data).buffer,start)
+  if (t.state!=='正常' || (t.fn!==3 && t.fn!==4)) return []
+  const decoded = decodeReadResponse(t, tcp)
+  if (!decoded) return []
+  const raw = decoded.values.map(item => item.value)
+  const bytes = new Uint8Array(raw.length * 2)
+  const view = new DataView(bytes.buffer)
+  raw.forEach((value, index) => view.setUint16(index * 2, value))
   const out = []
-  for (let i=0;i<t.qty;i+=t.format==='Float'?2:1) {
-    const n = view.getUint16(i*2)
-    const value = t.format==='I16'?view.getInt16(i*2):t.format==='HEX'?'0x'+code(n).padStart(4,'0'):
+  for (let i=0;i<raw.length;i+=t.format==='Float'?2:1) {
+    const n = raw[i]
+    const value = t.format==='I16'?(n>32767?n-65536:n):t.format==='HEX'?'0x'+code(n).padStart(4,'0'):
       t.format==='BIN'?n.toString(2).padStart(16,'0'):t.format==='Float'?
-        (i+1<t.qty?Number(view.getFloat32(i*2).toPrecision(7)):'—'):n
-    out.push({addr:t.addr+i,value})
+        (i+1<raw.length?Number(view.getFloat32(i*2).toPrecision(7)):'—'):n
+    out.push({addr:decoded.values[i].address,value})
   }
   return out
 }

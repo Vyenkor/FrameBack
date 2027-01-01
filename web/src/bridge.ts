@@ -1,5 +1,25 @@
 export type Status = '' | 'sent' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
 export type SlaveArea = 'coils' | 'discreteInputs' | 'holdingRegisters' | 'inputRegisters'
+export type SlaveDataArea = 'Coils' | 'DiscreteInputs' | 'HoldingRegisters' | 'InputRegisters'
+export type SlaveDataRuleKind = 'Increment' | 'Random' | 'Toggle'
+export type SlaveResponseMode = 'Normal' | 'Delay' | 'Silent' | 'Exception'
+export interface SlaveDataRule {
+  area: SlaveDataArea
+  startAddress: number
+  endAddress: number
+  kind: SlaveDataRuleKind
+  intervalMs: number
+  step: number
+  minValue: number
+  maxValue: number
+  seed: number
+}
+export interface SlaveResponsePolicy {
+  mode: SlaveResponseMode
+  delayMilliseconds: number
+  exceptionCode: number
+  writeProtect: boolean
+}
 export interface SlaveCell {
   area: SlaveArea
   address: number
@@ -12,6 +32,8 @@ export interface SlaveConfig {
   holdingRegisters: number
   inputRegisters: number
   initialValues?: SlaveCell[]
+  dataRules?: SlaveDataRule[]
+  response?: SlaveResponsePolicy
 }
 export interface SlaveSnapshot {
   unitId: number
@@ -66,7 +88,7 @@ declare global {
 
 export type Action = 'create' | 'ports' | 'localIps' | 'closeSession' | 'open' | 'disconnect' | 'linkInfo' | 'signals' | 'preview' |
   'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir' |
-  'slaveState' | 'slaveConfig' | 'slaveReset' | 'slaveEdit'
+  'slaveState' | 'slaveConfig' | 'slavePolicy' | 'slaveReset' | 'slaveEdit'
 export type Call = <T = void>(action: Action, session?: string, args?: object) => Promise<T>
 
 export function connectBridge(port: NativePort, receive: (notice: Exclude<Notice, Response>) => void): Call {

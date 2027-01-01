@@ -1,4 +1,4 @@
-import type { SlaveArea, SlaveCell } from './bridge'
+import type { SlaveArea, SlaveCell, SlaveDataArea, SlaveDataRule, SlaveDataRuleKind, SlaveResponseMode, SlaveResponsePolicy } from './bridge'
 import { parameters, validate, type TcpRole } from './model'
 import { shortDirectory } from './terminal'
 import type { WorkSession } from './workspace'
@@ -10,6 +10,8 @@ interface SlaveProfileFields {
   slaveHoldingRegisters?: string
   slaveInputRegisters?: string
   slaveInitialValues?: SlaveCell[]
+  slaveDataRules?: SlaveDataRule[]
+  slaveResponse?: SlaveResponsePolicy
 }
 type Profile =
   ({ mode: 'TCP', role?: TcpRole, ip: string, port: string, localIp?: string, localPort?: string } & SlaveProfileFields) |
@@ -18,6 +20,54 @@ type Profile =
 export type SavedSession = Profile & { opened: number }
 const key = 'FrameBack.sessionHistory.v1'
 const validAreas: SlaveArea[] = ['coils', 'discreteInputs', 'holdingRegisters', 'inputRegisters']
+
+const validDataAreas: SlaveDataArea[] = ['Coils', 'DiscreteInputs', 'HoldingRegisters', 'InputRegisters']
+const validRuleKinds: SlaveDataRuleKind[] = ['Increment', 'Random', 'Toggle']
+const validResponseModes: SlaveResponseMode[] = ['Normal', 'Delay', 'Silent', 'Exception']
+const dataAreaToCellArea: Record<SlaveDataArea, SlaveArea> = {
+  Coils: 'coils',
+  DiscreteInputs: 'discreteInputs',
+  HoldingRegisters: 'holdingRegisters',
+  InputRegisters: 'inputRegisters',
+}
+function integer(raw: unknown, min: number, max: number, fallback: number) {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= min && raw <= max ? raw : fallback
+}
+function sanitizeDataRules(raw: unknown, sizes: Record<SlaveArea, number>): SlaveDataRule[] {
+  if (!Array.isArray(raw)) return []
+  const rules: SlaveDataRule[] = []
+  for (const item of raw.slice(0, 32)) {
+    if (!item || typeof item !== 'object') continue
+    const value = item as Record<string, unknown>
+    const area = value.area as SlaveDataArea
+    if (!validDataAreas.includes(area)) continue
+    const kind = value.kind as SlaveDataRuleKind
+    if (!validRuleKinds.includes(kind)) continue
+    const bit = area === 'Coils' || area === 'DiscreteInputs'
+    if (bit ? kind === 'Increment' : kind === 'Toggle') continue
+    const startAddress = integer(value.startAddress, 0, 65535, -1)
+    const endAddress = integer(value.endAddress, 0, 65535, -1)
+    const intervalMs = integer(value.intervalMs, 50, 60000, -1)
+    const step = integer(value.step, 1, 65535, 1)
+    const minValue = integer(value.minValue, 0, 65535, 0)
+    const maxValue = integer(value.maxValue, 0, 65535, 65535)
+    const seed = integer(value.seed, 0, 2147483647, 1)
+    if (startAddress < 0 || endAddress < startAddress || endAddress >= sizes[dataAreaToCellArea[area]] ||
+        intervalMs < 0 || minValue > maxValue) continue
+    rules.push({ area, startAddress, endAddress, kind, intervalMs, step, minValue, maxValue, seed })
+  }
+  return rules
+}
+function sanitizeResponse(raw: unknown): SlaveResponsePolicy {
+  const value = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  const mode = validResponseModes.includes(value.mode as SlaveResponseMode) ? value.mode as SlaveResponseMode : 'Normal'
+  return {
+    mode,
+    delayMilliseconds: integer(value.delayMilliseconds, 0, 10000, 0),
+    exceptionCode: integer(value.exceptionCode, 1, 11, 2),
+    writeProtect: value.writeProtect === true,
+  }
+}
 
 function sanitizeInitialValues(raw: unknown, sizes: Record<SlaveArea, number>): SlaveCell[] {
   if (!Array.isArray(raw)) return []
@@ -56,6 +106,8 @@ function slaveFields(a: SlaveProfileFields): Required<SlaveProfileFields> {
     slaveHoldingRegisters,
     slaveInputRegisters,
     slaveInitialValues: sanitizeInitialValues(a.slaveInitialValues, sizes),
+    slaveDataRules: sanitizeDataRules(a.slaveDataRules, sizes),
+    slaveResponse: sanitizeResponse(a.slaveResponse),
   }
 }
 
@@ -93,13 +145,15 @@ function profile(a: Profile): Profile | undefined {
   }
 }
 function snapshot(s: WorkSession) {
-  return 'params' in s ? profile({ mode: s.protocol, ...s.params }) :
+  return 'params' in s ? profile({ mode: s.protocol, ...s.params } as Profile) :
     profile({ mode: s.protocol, title: s.title, cwd: s.cwd })
 }
 function identityProfile(data: Profile | undefined) {
   if (!data || (data.mode !== 'TCP' && data.mode !== 'RTU') || data.role !== 'slave') return data
   const copy: Record<string, unknown> = { ...data }
   delete copy.slaveInitialValues
+  delete copy.slaveDataRules
+  delete copy.slaveResponse
   return copy
 }
 export function sameProfile(s: WorkSession, saved: SavedSession) {

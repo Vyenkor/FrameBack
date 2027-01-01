@@ -1,7 +1,8 @@
 import { appendEvent, type Round } from './transactions'
-import type { Call, LinkEvent, LinkInfo, PeerInfo, SlaveArea, SlaveCell, SlaveConfig, SlaveSnapshot, Status } from './bridge'
+import type { Call, LinkEvent, LinkInfo, PeerInfo, SlaveArea, SlaveCell, SlaveConfig, SlaveDataRule, SlaveResponsePolicy, SlaveSnapshot, Status } from './bridge'
 import { bytesToHex, decodeFormat, isFormatEmpty, type ConversionFormat } from './conversion'
 import { getMessageTableState, matchesRound } from './messageTable'
+import { newMonitor } from './monitor'
 import { beginSeries, finishRound, recordSeriesWrite, running, stopSeries, type Series } from './series'
 import { destination, isServer, isSlave, stillSelected, targetIssue, type Destination } from './targets'
 export { isServer, isSlave } from './targets'
@@ -34,6 +35,8 @@ export const parameters = (sessionCount = 0) => ({
   slaveHoldingRegisters: '100',
   slaveInputRegisters: '100',
   slaveInitialValues: [] as SlaveCell[],
+  slaveDataRules: [] as SlaveDataRule[],
+  slaveResponse: { mode: 'Normal', delayMilliseconds: 0, exceptionCode: 2, writeProtect: false } as SlaveResponsePolicy,
 })
 export type Issue = { key: ConnectionKey, message: string }
 function validIpv4(ip: string) {
@@ -65,6 +68,8 @@ export function buildSlaveConfig(p: Connection): SlaveConfig {
     holdingRegisters,
     inputRegisters,
     initialValues,
+    dataRules: (p.slaveDataRules ?? []).map(rule => ({ ...rule })),
+    response: { ...(p.slaveResponse ?? { mode: 'Normal' as const, delayMilliseconds: 0, exceptionCode: 2, writeProtect: false }) },
   }
 }
 function validateSlaveFields(protocol: Protocol, p: Connection): Issue | null {
@@ -82,7 +87,25 @@ function validateSlaveFields(protocol: Protocol, p: Connection): Issue | null {
     if (!validRange(p[key], 1, 4096))
       return { key, message: `${label}数量范围为 1 至 4096` }
   }
+  const sizes = {
+    Coils: coilsSize(p.slaveCoils), DiscreteInputs: coilsSize(p.slaveDiscreteInputs),
+    HoldingRegisters: coilsSize(p.slaveHoldingRegisters), InputRegisters: coilsSize(p.slaveInputRegisters),
+  }
+  for (const rule of p.slaveDataRules ?? []) {
+    const bit = rule.area === 'Coils' || rule.area === 'DiscreteInputs'
+    const validKind = bit ? rule.kind === 'Toggle' || rule.kind === 'Random' : rule.kind === 'Increment' || rule.kind === 'Random'
+    if (!validKind || rule.startAddress < 0 || rule.endAddress < rule.startAddress || rule.endAddress >= sizes[rule.area] ||
+        rule.intervalMs < 50 || rule.intervalMs > 60000 || rule.step < 1 || rule.step > 65535 ||
+        rule.minValue < 0 || rule.minValue > rule.maxValue || rule.maxValue > 65535)
+      return { key: 'slaveDataRules', message: '请检查数据变化策略的地址、类型、间隔和上下限' }
+  }
+  const response = p.slaveResponse
+  if (response && (response.delayMilliseconds < 0 || response.delayMilliseconds > 10000 || response.exceptionCode < 1 || response.exceptionCode > 11))
+    return { key: 'slaveDataRules', message: '请检查响应策略的延迟和异常码' }
   return null
+}
+function coilsSize(text: string) {
+  return /^\d+$/.test(text.trim()) ? +text.trim() : 0
 }
 export function validate(protocol: Protocol, p: Connection): Issue | null {
   if (protocol === 'RTU') {
@@ -127,7 +150,7 @@ const selection = () => ({ start: 0, end: 0, scroll: 0 })
 export type Session = ReturnType<typeof newSession>
 export function newSession(id: string, protocol: Protocol, params: Connection) {
   return {
-    id, protocol, params: { ...params, slaveInitialValues: [...(params.slaveInitialValues ?? [])] }, generation: 0, opening: false, disconnecting: false,
+    id, protocol, params: { ...params, slaveInitialValues: [...(params.slaveInitialValues ?? [])], slaveDataRules: (params.slaveDataRules ?? []).map(rule => ({ ...rule })), slaveResponse: { ...params.slaveResponse } }, generation: 0, opening: false, disconnecting: false,
     localAddress: '', remoteAddress: '', peers: [] as PeerInfo[], targetPeer: '',
     slave: null as SlaveSnapshot | null, slaveHeight: 260, slaveChanged: {} as Record<string, number>,
     issue: null as Issue | null, linkError: '', openFailed: false, busy: false, closed: false,
@@ -136,7 +159,7 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
     reading: newForm('3'), writing: newForm('5'), write: false, tid: 1,
     version: 0, preview: null as Preview | null, validating: false, invalid: '', error: '',
     connectedAt: 0, height: 64, rawSelection: selection(),
-    rounds: [] as Round[], rows: [] as LinkEvent[], tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
+    rounds: [] as Round[], nextRound: 0, logSeq: 0, rows: [] as LinkEvent[], monitor: newMonitor(), tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
     scroll: 0, panelScroll: 0, follow: true, unread: false
   }
 }
@@ -275,6 +298,13 @@ export class Controller {
     return snapshot
   }
 
+  async syncSlavePolicy(s: Session) {
+    if (s.closed) return null
+    const snapshot = await this.call<SlaveSnapshot>('slavePolicy', s.id, { slave: buildSlaveConfig(s.params) })
+    if (!s.closed && snapshot) s.slave = snapshot
+    return snapshot
+  }
+
   async loadSlaveState(s: Session) {
     if (s.closed) return null
     const snapshot = await this.call<SlaveSnapshot>('slaveState', s.id)
@@ -406,8 +436,8 @@ export class Controller {
     if (canSend(s)) await this.dispatch(s)
   }
 
-  startSeries(s: Session, interval: number, total: number) {
-    return beginSeries(s, interval, total, () => { void this.dispatch(s) })
+  startSeries(s: Session, interval: number, total: number, continuous = false) {
+    return beginSeries(s, interval, total, () => { void this.dispatch(s) }, continuous)
   }
 
   // A library send uses its own verified raw revision. The editor stays untouched.
@@ -486,8 +516,11 @@ export class Controller {
       // EOF ends the wait. Only a write error can label a request as failed.
       if (s.busy) { s.result = ''; s.resultNote = '' }
     } else {
-      appendEvent(s, event)
-      if (!s.follow && matchesRound(getMessageTableState(s), s.rounds.at(-1)!, event)) s.unread = true
+      const shifted = appendEvent(s, event)
+      const table = getMessageTableState(s)
+      if (shifted && table.picked.length)
+        table.picked = table.picked.map(index => index - shifted).filter(index => index >= 0)
+      if (!s.follow && matchesRound(table, s.rounds.at(-1)!, event)) s.unread = true
       if (event.type === 'tx') { s.tx++; recordSeriesWrite(s, event.hex) }
       if (event.type === 'rx') s.rx++
       if (event.status) {

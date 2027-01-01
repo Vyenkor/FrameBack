@@ -12,6 +12,7 @@ import { autoConnectOnCreate, flash, focusId, hideHint, motion, moves, preferenc
 import Icon from './Icon.vue'
 import ConnectionCard from './ConnectionCard.vue'
 import MessageLog from './MessageLog.vue'
+import MonitorPanel from './MonitorPanel.vue'
 import NewSession from './NewSession.vue'
 import PacketLibrary from './PacketLibrary.vue'
 import RequestPanel from './RequestPanel.vue'
@@ -349,7 +350,10 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
       <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)" @save="library?.saveHistory($event)"
         @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
       <SlavePanel v-if="isSlave(device)" :s="device" :controller="controller" @edited="workspace.history.record(device)" />
-      <RequestPanel v-else ref="request" :s="device" :controller="controller" />
+      <template v-else>
+        <MonitorPanel :s="device" />
+        <RequestPanel ref="request" :s="device" :controller="controller" />
+      </template>
     </template>
     <TerminalPanel v-else-if="shell && controller" :s="shell" :call="controller.call" />
     <div v-else id="startPage">

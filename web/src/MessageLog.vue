@@ -97,9 +97,10 @@ function exportLog() {
 }
 function clearLog() {
   if(s.busy||props.running||!s.rows.length)return
-  const {rows,rounds,tx,rx,series,result,resultNote}=s
+  const {rows,rounds,tx,rx,series,result,resultNote,nextRound}=s
   s.rows=[]
   s.rounds=[]
+  s.nextRound=0
   s.tx=s.rx=0
   s.series=null
   s.result=''
@@ -116,6 +117,7 @@ function clearLog() {
     if(!s.rounds.length && !s.busy && !s.series) Object.assign(s,{series,result,resultNote})
     s.rows=rows.concat(s.rows)
     s.rounds=rounds.concat(s.rounds)
+    s.nextRound=nextRound+s.rounds.length-rounds.length
     s.tx+=tx
     s.rx+=rx
     state.picked=[]
@@ -340,11 +342,12 @@ function showDiff() {
   if (canCompare.value) diffOpen.value = true
 }
 
-watch(() => s.rows.length, (count, previous) => {
-  // A WebView message may add several rows before the next render.
-  // Hidden rows update totals, but must not move the reader or show the arrow.
-  if (count <= previous || (filtered.value && !visibleRounds.value.some(t =>
-    t.indices.some(i=>i>=previous && matches(t,s.rows[i]))))) return
+watch(() => s.logSeq, () => {
+  // Pruning keeps rows.length constant once the retention window is full, so
+  // this sequencing counter is the reliable signal for newly appended events.
+  const latestRound = s.rounds.at(-1)
+  const latestRow = s.rows.at(-1)
+  if (latestRound && latestRow && filtered.value && !matches(latestRound, latestRow)) return
   refreshWidths()
   if (isSelectedText() || !s.follow) {
     s.follow = false

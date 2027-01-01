@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import type { SlaveArea } from './bridge'
+import type { SlaveArea, SlaveDataArea, SlaveDataRule, SlaveDataRuleKind, SlaveResponseMode } from './bridge'
 import { describe, type Controller, type Session } from './model'
 import PanelGrip from './PanelGrip.vue'
 import Icon from './Icon.vue'
@@ -23,6 +23,7 @@ const search = ref('')
 const error = ref('')
 const busy = ref(false)
 const drafts = ref<Record<number, string>>({})
+const policyOpen = ref(false)
 
 onMounted(() => {
   if (!s.slave) void props.controller.syncSlaveConfig(s).catch(e => error.value = describe(e))
@@ -127,6 +128,62 @@ async function toggleBit(address: number, current: boolean) {
   }
 }
 
+const dataAreas: { id: SlaveDataArea, label: string, bit: boolean }[] = [
+  { id: 'Coils', label: '线圈', bit: true },
+  { id: 'DiscreteInputs', label: '离散输入', bit: true },
+  { id: 'HoldingRegisters', label: '保持寄存器', bit: false },
+  { id: 'InputRegisters', label: '输入寄存器', bit: false },
+]
+const responseModes: { id: SlaveResponseMode, label: string }[] = [
+  { id: 'Normal', label: '正常' },
+  { id: 'Delay', label: '人工延迟' },
+  { id: 'Silent', label: '静默不回复' },
+  { id: 'Exception', label: '固定异常码' },
+]
+const bitKinds: [SlaveDataRuleKind, string][] = [['Toggle', '周期翻转'], ['Random', '随机']]
+const registerKinds: [SlaveDataRuleKind, string][] = [['Increment', '递增加回绕'], ['Random', '随机']]
+const isBitRule = (rule: SlaveDataRule) => rule.area === 'Coils' || rule.area === 'DiscreteInputs'
+const kindOptions = (rule: SlaveDataRule) => isBitRule(rule) ? bitKinds : registerKinds
+function normalizeRule(rule: SlaveDataRule) {
+  const kinds = kindOptions(rule)
+  if (!kinds.some(([kind]) => kind === rule.kind)) rule.kind = kinds[0][0]
+  if (rule.endAddress < rule.startAddress) rule.endAddress = rule.startAddress
+}
+function addRule() {
+  const ruleArea = area.value === 'coils' ? 'Coils' : area.value === 'discreteInputs' ? 'DiscreteInputs'
+    : area.value === 'inputRegisters' ? 'InputRegisters' : 'HoldingRegisters'
+  const bit = ruleArea === 'Coils' || ruleArea === 'DiscreteInputs'
+  s.params.slaveDataRules.push({
+    area: ruleArea, startAddress: 0, endAddress: Math.min(9, Math.max(0, values.value.length - 1)),
+    kind: bit ? 'Toggle' : 'Increment', intervalMs: 1000, step: 1,
+    minValue: 0, maxValue: bit ? 1 : 65535, seed: 1,
+  })
+  void savePolicy()
+}
+function removeRule(index: number) {
+  s.params.slaveDataRules.splice(index, 1)
+  void savePolicy()
+}
+let savingPolicy = false
+let policyQueued = false
+async function savePolicy() {
+  if (savingPolicy) { policyQueued = true; return }
+  savingPolicy = true
+  error.value = ''
+  try {
+    do {
+      policyQueued = false
+      for (const rule of s.params.slaveDataRules) normalizeRule(rule)
+      await props.controller.syncSlavePolicy(s)
+    } while (policyQueued)
+    emit('edited')
+  } catch (e) {
+    error.value = describe(e)
+  } finally {
+    savingPolicy = false
+  }
+}
+
 async function reset() {
   if (busy.value) return
   error.value = ''
@@ -165,11 +222,51 @@ async function reset() {
         <label class="slaveSearch"><Icon name="search" />
           <input id="slaveAddrSearch" v-model="search" type="search" placeholder="按地址筛选" aria-label="按地址筛选">
         </label>
+        <button id="slavePolicyToggle" type="button" class="lite" :aria-expanded="policyOpen"
+          @click="policyOpen = !policyOpen"><Icon name="options" />策略</button>
         <button id="slaveReset" type="button" class="lite" :disabled="busy || !s.slave"
           data-tip="恢复为当前会话保存的初始值" @click="reset"><Icon name="reset" />重置</button>
       </div>
     </div>
     <div v-if="error" id="slaveError" class="bad slaveError" role="alert">{{ error }}</div>
+    <div v-if="policyOpen" id="slavePolicy" class="slavePolicy">
+      <div class="responsePolicy">
+        <label>响应策略
+          <select id="responseMode" v-model="s.params.slaveResponse.mode" @change="savePolicy">
+            <option v-for="mode in responseModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
+          </select>
+        </label>
+        <label v-if="s.params.slaveResponse.mode === 'Delay'">延迟（毫秒）
+          <input id="responseDelay" type="number" min="0" max="10000" v-model.number="s.params.slaveResponse.delayMilliseconds" @change="savePolicy">
+        </label>
+        <label v-if="s.params.slaveResponse.mode === 'Exception'">异常码
+          <input id="responseException" type="number" min="1" max="11" v-model.number="s.params.slaveResponse.exceptionCode" @change="savePolicy">
+        </label>
+        <label class="policyCheck"><input id="writeProtect" type="checkbox" v-model="s.params.slaveResponse.writeProtect" @change="savePolicy">写保护</label>
+      </div>
+      <div class="ruleHead">
+        <strong>数据变化策略</strong>
+        <button id="addDataRule" type="button" class="lite" @click="addRule"><Icon name="plus" />添加规则</button>
+      </div>
+      <div v-if="!s.params.slaveDataRules.length" class="empty policyEmpty">未配置变化规则，从站数据保持静态</div>
+      <div v-for="(rule, index) in s.params.slaveDataRules" :key="index" class="ruleRow" :data-rule="index">
+        <select v-model="rule.area" aria-label="数据区" @change="normalizeRule(rule); savePolicy()">
+          <option v-for="item in dataAreas" :key="item.id" :value="item.id">{{ item.label }}</option>
+        </select>
+        <select v-model="rule.kind" aria-label="变化方式" @change="savePolicy">
+          <option v-for="[kind, label] in kindOptions(rule)" :key="kind" :value="kind">{{ label }}</option>
+        </select>
+        <label>起始<input type="number" min="0" max="65535" v-model.number="rule.startAddress" @change="normalizeRule(rule); savePolicy()"></label>
+        <label>结束<input type="number" min="0" max="65535" v-model.number="rule.endAddress" @change="normalizeRule(rule); savePolicy()"></label>
+        <label>间隔 ms<input type="number" min="50" max="60000" v-model.number="rule.intervalMs" @change="savePolicy()"></label>
+        <label v-if="rule.kind === 'Increment'">步长<input type="number" min="1" max="65535" v-model.number="rule.step" @change="savePolicy()"></label>
+        <template v-if="!isBitRule(rule)">
+          <label>下限<input type="number" min="0" max="65535" v-model.number="rule.minValue" @change="savePolicy()"></label>
+          <label>上限<input type="number" min="0" max="65535" v-model.number="rule.maxValue" @change="savePolicy()"></label>
+        </template>
+        <button type="button" class="lite dangerBtn" :aria-label="'删除规则 ' + (index + 1)" @click="removeRule(index)"><Icon name="trash" /></button>
+      </div>
+    </div>
     <div id="slaveTable" class="slaveTable" role="region" :aria-label="activeMeta.label + '数据表'">
       <div v-if="!s.slave" class="empty">正在加载从站数据表…</div>
       <div v-else-if="!rows.length" class="empty">无匹配地址</div>

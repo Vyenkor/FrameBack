@@ -116,6 +116,8 @@ describe('Modbus TCP/RTU slave mode', () => {
       slaveHoldingRegisters: '32',
       slaveInputRegisters: '32',
       slaveInitialValues: [{ area: 'holdingRegisters', address: 1, value: 555 }],
+      slaveDataRules: [{ area: 'HoldingRegisters', startAddress: 0, endAddress: 2, kind: 'Increment', intervalMs: 1000, step: 2, minValue: 10, maxValue: 100, seed: 7 }],
+      slaveResponse: { mode: 'Delay', delayMilliseconds: 200, exceptionCode: 2, writeProtect: true },
     })
     history.record(rtuSlave)
     const restored = new SessionHistory(storage)
@@ -127,6 +129,8 @@ describe('Modbus TCP/RTU slave mode', () => {
       slaveCoils: '16',
       slaveHoldingRegisters: '32',
       slaveInitialValues: [{ area: 'holdingRegisters', address: 1, value: 555 }],
+      slaveDataRules: [{ area: 'HoldingRegisters', startAddress: 0, endAddress: 2, kind: 'Increment', intervalMs: 1000, step: 2, minValue: 10, maxValue: 100, seed: 7 }],
+      slaveResponse: { mode: 'Delay', delayMilliseconds: 200, exceptionCode: 2, writeProtect: true },
     })
     expect(historyDetail(restored.rows[0])).toBe('RTU 从站')
     expect(buildSlaveConfig({ ...parameters(), ...restored.rows[0] } as ReturnType<typeof parameters>)).toMatchObject({
@@ -134,6 +138,8 @@ describe('Modbus TCP/RTU slave mode', () => {
       coils: 16,
       holdingRegisters: 32,
       initialValues: [{ area: 'holdingRegisters', address: 1, value: 555 }],
+      dataRules: [{ area: 'HoldingRegisters', startAddress: 0, endAddress: 2, kind: 'Increment', intervalMs: 1000, step: 2, minValue: 10, maxValue: 100, seed: 7 }],
+      response: { mode: 'Delay', delayMilliseconds: 200, exceptionCode: 2, writeProtect: true },
     })
 
     rtuSlave.params.slaveInitialValues = [{ area: 'holdingRegisters', address: 2, value: 777 }]

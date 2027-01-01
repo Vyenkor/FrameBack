@@ -6,7 +6,7 @@ const props = withDefaults(defineProps<{
   protocol: Protocol, model: Connection, ports: string[], localIps?: string[], prefix?: string, locked?: boolean, invalid?: string
 }>(), { localIps: () => ['127.0.0.1'], prefix: '', locked: false })
 const emit = defineEmits<{ change: [], refresh: [] }>()
-type TextKey = Exclude<ConnectionKey, 'dtr' | 'rts' | 'role' | 'slaveInitialValues'>
+type TextKey = Exclude<ConnectionKey, 'dtr' | 'rts' | 'role' | 'slaveInitialValues' | 'slaveDataRules' | 'slaveResponse'>
 type Field = { key: TextKey, title: string, width: number, list?: { value: string, label: string }[], placeholder?: string }
 const slaveMode = computed(() => props.model.role === 'slave' || props.model.role === 'server')
 const fields = computed<Field[]>(() => {

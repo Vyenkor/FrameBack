@@ -32,6 +32,16 @@ try {
     localStorage.setItem('FrameBack.autoConnect', 'no')
     const listeners = []
     const slaves = new Map()
+    const configs = new Map()
+    window.__slaveWrite = (session, area, address, value) => {
+      const cfg = configs.get(session)
+      if (cfg?.response?.writeProtect) return false
+      const snap = slaves.get(session)
+      if (!snap) return false
+      if (area === 'coils') snap.coils[address] = value !== 0
+      if (area === 'holdingRegisters') snap.holdingRegisters[address] = value
+      return true
+    }
     const makeSnapshot = (cfg) => ({
       unitId: cfg.unitId,
       coilsCount: cfg.coils,
@@ -62,7 +72,13 @@ try {
               if (cell.area === 'holdingRegisters') snap.holdingRegisters[cell.address] = cell.value
             }
             slaves.set(msg.session, snap)
+            configs.set(msg.session, msg.slave)
+            window.__lastSlaveConfig = msg.slave
             result = snap
+          } else if (msg.action === 'slavePolicy') {
+            configs.set(msg.session, msg.slave)
+            window.__lastSlaveConfig = msg.slave
+            result = slaves.get(msg.session) || makeSnapshot(msg.slave)
           } else if (msg.action === 'slaveEdit') {
             const snap = slaves.get(msg.session)
             for (const cell of msg.edits || []) {
@@ -150,6 +166,24 @@ try {
   await page.waitForTimeout(50)
   assert.equal((await page.locator('#slavePanel [data-slave-toggle="0"]').innerText()).trim(), '1 (ON)')
   assert.ok(await page.locator('#slavePanel [data-slave-addr="0"]').evaluate(el => el.classList.contains('masterUpdated')))
+
+  // 6b. Configure data and response policies; the mock bridge applies write protect
+  await page.click('#slavePolicyToggle')
+  await page.waitForSelector('#slavePolicy')
+  await page.click('#addDataRule')
+  await page.waitForSelector('[data-rule="0"]')
+  assert.match(await page.innerText('#slavePolicy'), /递增加回绕|周期翻转/)
+  await page.selectOption('#responseMode', 'Delay')
+  await page.waitForSelector('#responseDelay')
+  await page.fill('#responseDelay', '250')
+  await page.check('#writeProtect')
+  await page.waitForTimeout(80)
+  const sentConfig = await page.evaluate(() => window.__lastSlaveConfig)
+  assert.equal(sentConfig.response.mode, 'Delay')
+  assert.equal(sentConfig.response.delayMilliseconds, 250)
+  assert.equal(sentConfig.response.writeProtect, true)
+  assert.equal(sentConfig.dataRules.length, 1)
+  assert.equal(await page.evaluate(() => window.__slaveWrite('s1', 'holdingRegisters', 2, 99)), false)
 
   // 7. Verify RTU new session dialog shows RTU 主站 / RTU 从站
   await page.click('button[aria-label="新建会话"]')

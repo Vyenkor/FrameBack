@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { appendEvent, metrics, registers, hasCRC, csv, type Round } from '../src/transactions'
-import { newSession, parameters } from '../src/model'
+import { Controller, newSession, parameters } from '../src/model'
 import { roundLayout, roundWidths, changeRoundWidth } from '../src/columnLayout'
 import { getMessageTableState, matchesRound } from '../src/messageTable'
 
@@ -110,3 +110,64 @@ it('exports the peer address as the final CSV field and leaves it empty when abs
   ]
   expect(csv(rows)).toBe('\ufeff事务,时间,方向,十六进制原文,功能码,地址,数量,结果,耗时(ms),对端地址\r\n1,23:59:59.999,TX,01 03,,,,正常,,127.0.0.1:50000\r\n1,23:59:59.999,RX,01 03,,,,正常,,')
 })
+
+it('decodes successful bit and register reads into independent monitor variables',()=>{
+  const s=newSession('mon','TCP',parameters())
+  appendEvent(s,{...base,type:'tx',hex:request})
+  appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply,time:'00:00:00.010'})
+  expect(s.monitor.values['holdingRegisters:16']).toMatchObject({value:16256,updated:'00:00:00.010',changes:0})
+  expect(s.monitor.values['holdingRegisters:18']?.value).toBe(65535)
+
+  appendEvent(s,{...base,type:'tx',hex:'00 02 00 00 00 06 01 01 00 20 00 0A'})
+  appendEvent(s,{...base,type:'rx',hex:'00 02 00 00 00 05 01 01 02 05 02',status:'reply',matchedHex:'00 02 00 00 00 05 01 01 02 05 02',time:'00:00:00.020'})
+  expect(s.monitor.values['coils:32']?.value).toBe(1)
+  expect(s.monitor.values['coils:33']?.value).toBe(0)
+  expect(s.monitor.values['coils:41']?.value).toBe(1)
+
+  s.monitor.paused=true
+  appendEvent(s,{...base,type:'tx',hex:request})
+  appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply,time:'00:00:00.030'})
+  expect(s.monitor.values['holdingRegisters:16']?.updated).toBe('00:00:00.010')
+  s.monitor.paused=false
+  appendEvent(s,{...base,type:'tx',hex:request})
+  appendEvent(s,{...base,type:'rx',hex:reply.replace('3F 80','3F 81'),status:'reply',matchedHex:reply.replace('3F 80','3F 81'),time:'00:00:00.040'})
+  expect(s.monitor.values['holdingRegisters:16']).toMatchObject({value:16257,changes:1})
+})
+
+it('retains only the latest transaction window without breaking row indexes or monitor state',()=>{
+  const s=newSession('prune','TCP',parameters())
+  appendEvent(s,{...base,type:'tx',hex:request})
+  appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply})
+  for(let i=0;i<1000;i++) appendEvent(s,{...base,type:'tx',hex:request,time:'00:00:01.'+String(i).padStart(3,'0')})
+  expect(s.rounds).toHaveLength(1000)
+  expect(s.rows).toHaveLength(1000)
+  expect(s.rounds[0].id).toBe(2)
+  expect(s.rounds[0].indices[0]).toBe(0)
+  expect(s.rows[s.rounds[0].indices[0]].type).toBe('tx')
+  expect(s.rounds.at(-1)!.indices.every(index=>s.rows[index])).toBe(true)
+  expect(s.monitor.values['holdingRegisters:16']?.value).toBe(16256)
+})
+
+
+it('shifts byte-comparison selections and keeps raw filtering valid after retention pruning',()=>{
+  const s=newSession('prune-ui','TCP',parameters())
+  s.generation=7
+  const ctl=new Controller((async()=>undefined) as any)
+  const tx=(time='00:00:00.000')=>({...base,type:'tx' as const,hex:request,time})
+  ctl.receive(s,7,tx())
+  ctl.receive(s,7,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply})
+  for(let i=0;i<999;i++) ctl.receive(s,7,tx('00:00:01.000'))
+  const firstRetained=s.rows[2]
+  const later=s.rows[100]
+  const state=getMessageTableState(s)
+  state.picked=[2,100]
+  ctl.receive(s,7,tx('00:00:02.000'))
+  expect(s.rounds).toHaveLength(1000)
+  expect(state.picked).toEqual([0,98])
+  expect(s.rows[state.picked[0]]).toBe(firstRetained)
+  expect(s.rows[state.picked[1]]).toBe(later)
+  state.filters[1]='TX'
+  expect(s.rounds[0].indices.some(i=>matchesRound(state,s.rounds[0],s.rows[i]))).toBe(true)
+  expect(s.rows[state.picked[0]].hex).toBe(request)
+})
+
