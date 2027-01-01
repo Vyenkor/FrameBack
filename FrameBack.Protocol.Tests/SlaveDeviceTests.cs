@@ -185,3 +185,136 @@ public sealed class SlaveDeviceTests
         Assert.Equal(new byte[] { 0x03, 0x02, 0x00, 0x4D }, u5.ResponsePdu);
     }
 }
+
+public sealed class SlavePolicyTests
+{
+    private sealed class Clock(long start = 1_000_000)
+    {
+        public long Now = start;
+        public DateTimeOffset UtcNow() => DateTimeOffset.FromUnixTimeMilliseconds(Now);
+    }
+
+    [Fact]
+    public void IncrementWrapsDeterministicallyOnlyWhenRuleIsDue()
+    {
+        var clock = new Clock();
+        var slave = new SlaveDevice(new SlaveConfig(
+            UnitId: 1,
+            HoldingRegisters: 4,
+            InitialValues: [new("holdingRegisters", 1, 9)],
+            DataRules: [new(SlaveDataArea.HoldingRegisters, 1, 2, SlaveDataRuleKind.Increment, 100, Step: 2, MinValue: 5, MaxValue: 10)]), clock.UtcNow);
+
+        var before = slave.ProcessPdu(1, [0x03, 0x00, 0x01, 0x00, 0x02], isTcp: true);
+        Assert.Equal(new byte[] { 0x03, 0x04, 0x00, 0x09, 0x00, 0x00 }, before.ResponsePdu);
+        clock.Now += 99;
+        slave.ProcessPdu(1, [0x03, 0x00, 0x01, 0x00, 0x01], isTcp: true);
+        clock.Now += 1;
+        var due = slave.ProcessPdu(1, [0x03, 0x00, 0x01, 0x00, 0x02], isTcp: true);
+        Assert.Equal(new byte[] { 0x03, 0x04, 0x00, 0x05, 0x00, 0x07 }, due.ResponsePdu);
+        clock.Now += 200;
+        var wrapped = slave.ProcessPdu(1, [0x03, 0x00, 0x01, 0x00, 0x01], isTcp: true);
+        Assert.Equal(new byte[] { 0x03, 0x02, 0x00, 0x09 }, wrapped.ResponsePdu);
+    }
+
+    [Fact]
+    public void RandomRegisterRuleIsSeededAndValidatedWithinBounds()
+    {
+        var clock = new Clock();
+        var slave = new SlaveDevice(new SlaveConfig(
+            UnitId: 1,
+            HoldingRegisters: 2,
+            DataRules: [new(SlaveDataArea.HoldingRegisters, 0, 0, SlaveDataRuleKind.Random, 50, MinValue: 20, MaxValue: 25, Seed: 42)]), clock.UtcNow);
+        clock.Now += 50;
+        var first = slave.ProcessPdu(1, [0x03, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        var value = first.ResponsePdu![2] * 256 + first.ResponsePdu[3];
+        Assert.InRange(value, 20, 25);
+
+        var twin = new SlaveDevice(new SlaveConfig(
+            UnitId: 1,
+            HoldingRegisters: 2,
+            DataRules: [new(SlaveDataArea.HoldingRegisters, 0, 0, SlaveDataRuleKind.Random, 50, MinValue: 20, MaxValue: 25, Seed: 42)]), clock.UtcNow);
+        clock.Now += 50;
+        var repeated = twin.ProcessPdu(1, [0x03, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        Assert.Equal(first.ResponsePdu, repeated.ResponsePdu);
+    }
+
+    [Fact]
+    public void ToggleRuleFlipsBitLazilyAndSurvivesRtuBroadcastSemantics()
+    {
+        var clock = new Clock();
+        var slave = new SlaveDevice(new SlaveConfig(
+            UnitId: 2,
+            Coils: 4,
+            DataRules: [new(SlaveDataArea.Coils, 0, 1, SlaveDataRuleKind.Toggle, 100)]), clock.UtcNow);
+        clock.Now += 100;
+        var read = slave.ProcessPdu(2, [0x01, 0x00, 0x00, 0x00, 0x02], isTcp: false);
+        Assert.Equal(new byte[] { 0x01, 0x01, 0x03 }, read.ResponsePdu);
+
+        var broadcast = slave.ProcessPdu(0, [0x05, 0x00, 0x00, 0x00, 0x00], isTcp: false);
+        Assert.True(broadcast.DataChanged);
+        Assert.Null(broadcast.ResponsePdu);
+    }
+
+    [Fact]
+    public void ResponsePolicySupportsSilentDelayFixedExceptionAndWriteProtect()
+    {
+        var silent = new SlaveDevice(new SlaveConfig(UnitId: 1, Response: new SlaveResponsePolicy(Mode: SlaveResponseMode.Silent)));
+        var silentResult = silent.ProcessPdu(1, [0x03, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        Assert.Null(silentResult.ResponsePdu);
+        Assert.Equal(SlaveResponseAction.Suppress, silentResult.Action);
+
+        var delayed = new SlaveDevice(new SlaveConfig(UnitId: 1, Response: new SlaveResponsePolicy(Mode: SlaveResponseMode.Delay, DelayMilliseconds: 250)));
+        var delayResult = delayed.ProcessPdu(1, [0x03, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        Assert.Equal(SlaveResponseAction.Delay, delayResult.Action);
+        Assert.Equal(250, delayResult.DelayMilliseconds);
+        Assert.NotNull(delayResult.ResponsePdu);
+
+        var faulty = new SlaveDevice(new SlaveConfig(UnitId: 1, Response: new SlaveResponsePolicy(Mode: SlaveResponseMode.Exception, ExceptionCode: 0x04)));
+        var faultResult = faulty.ProcessPdu(1, [0x03, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        Assert.Equal(new byte[] { 0x83, 0x04 }, faultResult.ResponsePdu);
+
+        var protect = new SlaveDevice(new SlaveConfig(UnitId: 1, HoldingRegisters: 2, Response: new SlaveResponsePolicy(WriteProtect: true)));
+        var write = protect.ProcessPdu(1, [0x06, 0x00, 0x00, 0x12, 0x34], isTcp: true);
+        Assert.True(write.IsException);
+        Assert.Equal((byte)0x02, write.ExceptionCode);
+        Assert.False(write.DataChanged);
+        var readBack = protect.ProcessPdu(1, [0x03, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        Assert.Equal(new byte[] { 0x03, 0x02, 0x00, 0x00 }, readBack.ResponsePdu);
+    }
+
+
+    [Fact]
+    public void PolicyUpdatePreservesRuntimeValuesWhenShapeIsUnchanged()
+    {
+        var config = new SlaveConfig(UnitId: 1, HoldingRegisters: 2);
+        var slave = new SlaveDevice(config);
+        slave.SetValues([new("holdingRegisters", 0, 4321)]);
+        var snapshot = slave.ConfigurePolicy(config with
+        {
+            DataRules = [new(SlaveDataArea.HoldingRegisters, 1, 1, SlaveDataRuleKind.Increment, 1000)],
+            Response = new SlaveResponsePolicy(WriteProtect: true)
+        });
+        Assert.Equal((ushort)4321, snapshot.HoldingRegisters[0]);
+        var write = slave.ProcessPdu(1, [0x06, 0x00, 0x00, 0x00, 0x01], isTcp: true);
+        Assert.True(write.IsException);
+        Assert.False(write.DataChanged);
+    }
+
+    [Fact]
+    public void RejectsInvalidRulesAndResponsePolicies()
+    {
+        Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
+            HoldingRegisters: 2,
+            DataRules: [new(SlaveDataArea.HoldingRegisters, 0, 2, SlaveDataRuleKind.Increment, 100)])));
+        Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
+            Coils: 2,
+            DataRules: [new(SlaveDataArea.Coils, 0, 0, SlaveDataRuleKind.Increment, 100)])));
+        Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
+            HoldingRegisters: 2,
+            DataRules: [new(SlaveDataArea.HoldingRegisters, 0, 0, SlaveDataRuleKind.Increment, 10)])));
+        Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
+            Response: new SlaveResponsePolicy(DelayMilliseconds: 10001))));
+        Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
+            Response: new SlaveResponsePolicy(ExceptionCode: 12))));
+    }
+}

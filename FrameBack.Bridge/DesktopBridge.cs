@@ -163,6 +163,10 @@ public sealed class DesktopBridge : IAsyncDisposable
                     throw new ArgumentException("RTU 从站站号范围为 1 至 247");
                 Reply(cmd, session.Slave.Configure(cmd.Slave));
                 return Task.CompletedTask;
+            case "slavePolicy":
+                if (cmd.Slave is null) throw new ArgumentException("请提供从站策略配置");
+                Reply(cmd, session.Slave.ConfigurePolicy(cmd.Slave));
+                return Task.CompletedTask;
             case "slaveReset":
                 Reply(cmd, session.Slave.Reset());
                 return Task.CompletedTask;

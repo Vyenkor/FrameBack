@@ -403,6 +403,7 @@ public sealed class Link : IAsyncDisposable
         byte[]? response = null;
         string status = "";
         string note = "";
+        var responseDelay = 0;
         SlaveSnapshot? changed = null;
 
         await gate.WaitAsync().ConfigureAwait(false);
@@ -417,12 +418,14 @@ public sealed class Link : IAsyncDisposable
                 response = TcpSlaveFramer.BuildResponse(frame.TransactionId, frame.UnitId, result.ResponsePdu);
                 status = result.IsException ? "exception" : "sent";
                 note = result.IsException ? $"从站异常响应，异常码 {result.ExceptionCode:X2}" : "";
+                responseDelay = result.Action == SlaveResponseAction.Delay ? result.DelayMilliseconds : 0;
             }
         }
         finally { gate.Release(); }
 
         if (changed is not null) onSlaveChanged?.Invoke(changed);
         if (response is null) return;
+        if (responseDelay > 0) await Task.Delay(responseDelay, stop.Token).ConfigureAwait(false);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -533,6 +536,7 @@ public sealed class Link : IAsyncDisposable
         byte[]? response = null;
         string status = "";
         string note = "";
+        var responseDelay = 0;
         SlaveSnapshot? changed = null;
 
         await gate.WaitAsync().ConfigureAwait(false);
@@ -547,12 +551,14 @@ public sealed class Link : IAsyncDisposable
                 response = RtuSlaveFramer.BuildResponse(frame.UnitId, result.ResponsePdu);
                 status = result.IsException ? "exception" : "sent";
                 note = result.IsException ? $"从站异常响应，异常码 {result.ExceptionCode:X2}" : "";
+                responseDelay = result.Action == SlaveResponseAction.Delay ? result.DelayMilliseconds : 0;
             }
         }
         finally { gate.Release(); }
 
         if (changed is not null) onSlaveChanged?.Invoke(changed);
         if (response is null) return;
+        if (responseDelay > 0) await Task.Delay(responseDelay, stop.Token).ConfigureAwait(false);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));

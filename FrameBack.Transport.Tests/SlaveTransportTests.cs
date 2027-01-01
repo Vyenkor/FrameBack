@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
@@ -156,4 +157,94 @@ public sealed class SlaveTransportTests
         var replyErr = await wire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(RtuFrame(0x02, 0x87, 0x01), replyErr);
     }
+    [Fact]
+    public async Task RtuSlaveAppliesSilentDelayAndFixedExceptionUnderFragmentedInput()
+    {
+        static async Task<(MockSerialWire Wire, Link Link)> Start(SlaveResponsePolicy policy, List<LinkEvent> events)
+        {
+            var wire = new MockSerialWire();
+            var slave = new SlaveDevice(new SlaveConfig(UnitId: 2, HoldingRegisters: 4, Response: policy));
+            var link = new Link(wire, tcp: false, e => events.Add(e), 3000, slave: slave);
+            await Task.Yield();
+            return (wire, link);
+        }
+
+        var events = new List<LinkEvent>();
+        var links = new List<Link>();
+        var (silentWire, silentLink) = await Start(new SlaveResponsePolicy(Mode: SlaveResponseMode.Silent), events);
+        links.Add(silentLink);
+        var read = RtuFrame(0x02, 0x03, 0x00, 0x00, 0x00, 0x01);
+        silentWire.Inbound.Writer.TryWrite(read[..4]);
+        silentWire.Inbound.Writer.TryWrite(read[4..]);
+        await Task.Delay(160);
+        Assert.False(silentWire.Outbound.Reader.TryRead(out _));
+
+        var (delayedWire, delayedLink) = await Start(new SlaveResponsePolicy(Mode: SlaveResponseMode.Delay, DelayMilliseconds: 130), events);
+        links.Add(delayedLink);
+        var started = Stopwatch.GetTimestamp();
+        delayedWire.Inbound.Writer.TryWrite(read[..3]);
+        delayedWire.Inbound.Writer.TryWrite(read[3..]);
+        var delayedReply = await delayedWire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(RtuFrame(0x02, 0x03, 0x02, 0x00, 0x00), delayedReply);
+        Assert.True(Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 100);
+
+        var (faultyWire, faultyLink) = await Start(new SlaveResponsePolicy(Mode: SlaveResponseMode.Exception, ExceptionCode: 0x04), events);
+        links.Add(faultyLink);
+        faultyWire.Inbound.Writer.TryWrite(read);
+        var exception = await faultyWire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(RtuFrame(0x02, 0x83, 0x04), exception);
+        foreach (var link in links) await link.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task TcpSlaveAppliesSilentDelayAndFixedExceptionPolicies()
+    {
+        static async Task<(Link Link, int Port)> Start(SlaveResponsePolicy policy)
+        {
+            var port = FindFreePort();
+            var slave = new SlaveDevice(new SlaveConfig(UnitId: 1, HoldingRegisters: 4, Response: policy));
+            var ep = new Endpoint("TCP", "", 0, "", 9600, 8, "无", 1, Role: "slave", LocalIp: "127.0.0.1", LocalPort: port);
+            var link = await Link.OpenAsync(ep, _ => { }, default, slave: slave);
+            return (link, port);
+        }
+        static byte[] ReadRequest() => [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x00, 0x00, 0x01];
+
+        var (silentLink, silentPort) = await Start(new SlaveResponsePolicy(Mode: SlaveResponseMode.Silent));
+        await using (silentLink)
+        {
+            using var master = new TcpClient();
+            await master.ConnectAsync(IPAddress.Loopback, silentPort);
+            var stream = master.GetStream();
+            await stream.WriteAsync(ReadRequest());
+            await Task.Delay(150);
+            Assert.False(stream.DataAvailable);
+        }
+
+        var (delayLink, delayPort) = await Start(new SlaveResponsePolicy(Mode: SlaveResponseMode.Delay, DelayMilliseconds: 120));
+        await using (delayLink)
+        {
+            using var master = new TcpClient();
+            await master.ConnectAsync(IPAddress.Loopback, delayPort);
+            var stream = master.GetStream();
+            var request = ReadRequest();
+            var started = Stopwatch.GetTimestamp();
+            await stream.WriteAsync(request.AsMemory(0, 5));
+            await stream.WriteAsync(request.AsMemory(5));
+            var reply = await ReadExactAsync(stream, 11);
+            Assert.Equal(0x03, reply[7]);
+            Assert.True(Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 95);
+        }
+
+        var (faultLink, faultPort) = await Start(new SlaveResponsePolicy(Mode: SlaveResponseMode.Exception, ExceptionCode: 0x04));
+        await using (faultLink)
+        {
+            using var master = new TcpClient();
+            await master.ConnectAsync(IPAddress.Loopback, faultPort);
+            var stream = master.GetStream();
+            await stream.WriteAsync(ReadRequest());
+            var reply = await ReadExactAsync(stream, 9);
+            Assert.Equal(new byte[] { 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x01, 0x83, 0x04 }, reply);
+        }
+    }
+
 }

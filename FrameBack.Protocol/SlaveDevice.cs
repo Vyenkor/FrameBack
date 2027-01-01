@@ -10,7 +10,9 @@ public sealed record SlaveConfig(
     int DiscreteInputs = 100,
     int HoldingRegisters = 100,
     int InputRegisters = 100,
-    SlaveCell[]? InitialValues = null);
+    SlaveCell[]? InitialValues = null,
+    SlaveDataRule[]? DataRules = null,
+    SlaveResponsePolicy? Response = null);
 
 public sealed record SlaveSnapshot(
     int UnitId,
@@ -26,7 +28,9 @@ public sealed record SlaveSnapshot(
 public sealed record SlaveProcessResult(
     byte[]? ResponsePdu,
     bool DataChanged,
-    byte? ExceptionCode = null)
+    byte? ExceptionCode = null,
+    SlaveResponseAction Action = SlaveResponseAction.Respond,
+    int DelayMilliseconds = 0)
 {
     public bool IsException => ExceptionCode.HasValue;
 }
@@ -41,6 +45,7 @@ public sealed class SlaveDevice
 
     private readonly object _gate = new();
     private readonly Dictionary<byte, SlaveUnit> _units = [];
+    private readonly Func<DateTimeOffset> _clock;
     private byte _primaryUnitId;
 
     private sealed class SlaveUnit
@@ -51,9 +56,21 @@ public sealed class SlaveDevice
         public ushort[] HoldingRegisters { get; }
         public ushort[] InputRegisters { get; }
         public SlaveCell[] InitialValues { get; }
+        public SlaveDataRule[] DataRules { get; private set; }
+        public SlaveResponsePolicy Response { get; private set; }
+        private readonly Func<DateTimeOffset> _clock;
+        private RuleState[] _ruleStates;
 
-        public SlaveUnit(SlaveConfig config)
+        private sealed class RuleState(SlaveDataRule rule, long nextTick)
         {
+            public SlaveDataRule Rule { get; } = rule;
+            public long NextTick { get; set; } = nextTick;
+            public Random Random { get; } = new(rule.Seed);
+        }
+
+        public SlaveUnit(SlaveConfig config, Func<DateTimeOffset> clock)
+        {
+            _clock = clock;
             UnitId = (byte)config.UnitId;
             Coils = new bool[config.Coils];
             DiscreteInputs = new bool[config.DiscreteInputs];
@@ -62,7 +79,93 @@ public sealed class SlaveDevice
             InitialValues = config.InitialValues is { Length: > 0 }
                 ? [.. config.InitialValues]
                 : [];
+            DataRules = config.DataRules is { Length: > 0 } ? [.. config.DataRules] : [];
+            Response = config.Response ?? new SlaveResponsePolicy();
+            var now = Tick();
+            _ruleStates = DataRules.Select(rule => new RuleState(rule, now + rule.IntervalMs)).ToArray();
             ApplyInitialValues();
+        }
+
+        public void UpdatePolicy(SlaveDataRule[]? dataRules, SlaveResponsePolicy? response)
+        {
+            DataRules = dataRules is { Length: > 0 } ? [.. dataRules] : [];
+            Response = response ?? new SlaveResponsePolicy();
+            var now = Tick();
+            _ruleStates = DataRules.Select(rule => new RuleState(rule, now + rule.IntervalMs)).ToArray();
+        }
+
+        private long Tick() => _clock().ToUnixTimeMilliseconds();
+
+        private static int AreaLength(SlaveDataArea area, SlaveUnit unit) => area switch
+        {
+            SlaveDataArea.Coils => unit.Coils.Length,
+            SlaveDataArea.DiscreteInputs => unit.DiscreteInputs.Length,
+            SlaveDataArea.HoldingRegisters => unit.HoldingRegisters.Length,
+            SlaveDataArea.InputRegisters => unit.InputRegisters.Length,
+            _ => 0
+        };
+
+        private bool BitArea(SlaveDataArea area) => area is SlaveDataArea.Coils or SlaveDataArea.DiscreteInputs;
+
+        public bool ApplyDueRules()
+        {
+            if (_ruleStates.Length == 0) return false;
+            var now = Tick();
+            var changed = false;
+            foreach (var state in _ruleStates)
+            {
+                if (now < state.NextTick) continue;
+                var rule = state.Rule;
+                var periods = (now - state.NextTick) / rule.IntervalMs + 1;
+                ApplyRule(rule, periods, state.Random);
+                changed = true;
+                state.NextTick += periods * rule.IntervalMs;
+                if (state.NextTick <= now) state.NextTick = now + rule.IntervalMs;
+            }
+            return changed;
+        }
+
+        private void ApplyRule(SlaveDataRule rule, long periods, Random random)
+        {
+            if (BitArea(rule.Area))
+            {
+                var bits = rule.Area == SlaveDataArea.Coils ? Coils : DiscreteInputs;
+                for (var address = rule.StartAddress; address <= rule.EndAddress; address++)
+                {
+                    if (rule.Kind == SlaveDataRuleKind.Toggle)
+                    {
+                        if ((periods & 1) != 0) bits[address] = !bits[address];
+                    }
+                    else if (rule.Kind == SlaveDataRuleKind.Random)
+                    {
+                        var value = random.Next(2) != 0;
+                        for (long i = 1; i < Math.Min(periods, 1000); i++) value = random.Next(2) != 0;
+                        bits[address] = value;
+                    }
+                }
+                return;
+            }
+
+            var registers = rule.Area == SlaveDataArea.HoldingRegisters ? HoldingRegisters : InputRegisters;
+            for (var address = rule.StartAddress; address <= rule.EndAddress; address++)
+            {
+                if (rule.Kind == SlaveDataRuleKind.Increment)
+                {
+                    var range = rule.MaxValue - rule.MinValue + 1;
+                    var delta = (int)((periods * rule.Step) % range);
+                    var current = registers[address];
+                    var offset = current < rule.MinValue || current > rule.MaxValue
+                        ? 0
+                        : current - rule.MinValue;
+                    registers[address] = (ushort)(rule.MinValue + (offset + delta) % range);
+                }
+                else if (rule.Kind == SlaveDataRuleKind.Random)
+                {
+                    var value = random.Next(rule.MinValue, rule.MaxValue + 1);
+                    for (long i = 1; i < Math.Min(periods, 1000); i++) value = random.Next(rule.MinValue, rule.MaxValue + 1);
+                    registers[address] = (ushort)value;
+                }
+            }
         }
 
         public void Reset()
@@ -141,8 +244,9 @@ public sealed class SlaveDevice
             [.. InputRegisters]);
     }
 
-    public SlaveDevice(SlaveConfig? initial = null)
+    public SlaveDevice(SlaveConfig? initial = null, Func<DateTimeOffset>? clock = null)
     {
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
         Configure(initial ?? new SlaveConfig());
     }
 
@@ -155,6 +259,49 @@ public sealed class SlaveDevice
         ValidateSize(config.DiscreteInputs, "离散输入");
         ValidateSize(config.HoldingRegisters, "保持寄存器");
         ValidateSize(config.InputRegisters, "输入寄存器");
+        ValidateRules(config);
+        ValidateResponse(config.Response);
+    }
+
+    private static void ValidateRules(SlaveConfig config)
+    {
+        if (config.DataRules is not { Length: > 0 }) return;
+        if (config.DataRules.Length > 32)
+            throw new ArgumentException("数据变化规则最多 32 条");
+        foreach (var rule in config.DataRules)
+        {
+            var size = rule.Area switch
+            {
+                SlaveDataArea.Coils => config.Coils,
+                SlaveDataArea.DiscreteInputs => config.DiscreteInputs,
+                SlaveDataArea.HoldingRegisters => config.HoldingRegisters,
+                SlaveDataArea.InputRegisters => config.InputRegisters,
+                _ => 0
+            };
+            var bitArea = rule.Area is SlaveDataArea.Coils or SlaveDataArea.DiscreteInputs;
+            if (rule.StartAddress < 0 || rule.EndAddress < rule.StartAddress || rule.EndAddress >= size)
+                throw new ArgumentException("数据变化规则地址超出范围");
+            if (rule.IntervalMs is < 50 or > 60000)
+                throw new ArgumentException("数据变化间隔范围为 50 至 60000 毫秒");
+            if (rule.Step is < 1 or > 65535)
+                throw new ArgumentException("递增步长范围为 1 至 65535");
+            if (rule.MinValue < 0 || rule.MaxValue > 65535 || rule.MinValue > rule.MaxValue)
+                throw new ArgumentException("随机/递增上下限范围为 0 至 65535");
+            var validKind = bitArea
+                ? rule.Kind is SlaveDataRuleKind.Toggle or SlaveDataRuleKind.Random
+                : rule.Kind is SlaveDataRuleKind.Increment or SlaveDataRuleKind.Random;
+            if (!validKind)
+                throw new ArgumentException(bitArea ? "位区支持周期翻转或随机变化" : "寄存器区支持递增加回绕或随机变化");
+        }
+    }
+
+    private static void ValidateResponse(SlaveResponsePolicy? response)
+    {
+        if (response is null) return;
+        if (response.DelayMilliseconds is < 0 or > 10000)
+            throw new ArgumentException("人工延迟范围为 0 至 10000 毫秒");
+        if (response.ExceptionCode is < 1 or > 11)
+            throw new ArgumentException("异常码范围为 01 至 0B");
     }
 
     private static void ValidateSize(int size, string label)
@@ -166,9 +313,33 @@ public sealed class SlaveDevice
     public SlaveSnapshot Configure(SlaveConfig config)
     {
         ValidateConfig(config);
-        var unit = new SlaveUnit(config);
+        var unit = new SlaveUnit(config, _clock);
         lock (_gate)
         {
+            _units.Clear();
+            _units[unit.UnitId] = unit;
+            _primaryUnitId = unit.UnitId;
+            return unit.ToSnapshot();
+        }
+    }
+
+
+    public SlaveSnapshot ConfigurePolicy(SlaveConfig config)
+    {
+        ValidateConfig(config);
+        lock (_gate)
+        {
+            if (_units.TryGetValue((byte)config.UnitId, out var existing) &&
+                existing.Coils.Length == config.Coils &&
+                existing.DiscreteInputs.Length == config.DiscreteInputs &&
+                existing.HoldingRegisters.Length == config.HoldingRegisters &&
+                existing.InputRegisters.Length == config.InputRegisters)
+            {
+                existing.UpdatePolicy(config.DataRules, config.Response);
+                return existing.ToSnapshot();
+            }
+
+            var unit = new SlaveUnit(config, _clock);
             _units.Clear();
             _units[unit.UnitId] = unit;
             _primaryUnitId = unit.UnitId;
@@ -179,7 +350,7 @@ public sealed class SlaveDevice
     public SlaveSnapshot AddOrUpdateUnit(SlaveConfig config)
     {
         ValidateConfig(config);
-        var unit = new SlaveUnit(config);
+        var unit = new SlaveUnit(config, _clock);
         lock (_gate)
         {
             _units[unit.UnitId] = unit;
@@ -195,6 +366,7 @@ public sealed class SlaveDevice
             var id = unitId ?? _primaryUnitId;
             if (!_units.TryGetValue(id, out var unit))
                 throw new ArgumentException($"未配置站号 {id}");
+            unit.ApplyDueRules();
             return unit.ToSnapshot();
         }
     }
@@ -207,6 +379,7 @@ public sealed class SlaveDevice
             if (!_units.TryGetValue(id, out var unit))
                 throw new ArgumentException($"未配置站号 {id}");
             unit.Reset();
+            unit.ApplyDueRules();
             return unit.ToSnapshot();
         }
     }
@@ -224,6 +397,7 @@ public sealed class SlaveDevice
             // Validate all edits before mutating so batch edits are atomic.
             foreach (var edit in edits)
                 ValidateCell(unit, edit);
+            unit.ApplyDueRules();
             foreach (var edit in edits)
                 unit.ApplyCell(edit, ignoreOutOfRange: false);
             return unit.ToSnapshot();
@@ -301,18 +475,37 @@ public sealed class SlaveDevice
     private static SlaveProcessResult ExecutePdu(SlaveUnit unit, ReadOnlySpan<byte> pdu)
     {
         var fn = pdu[0];
-        return fn switch
+        var policy = unit.Response;
+        var rulesChanged = unit.ApplyDueRules();
+        var write = fn is 0x05 or 0x06 or 0x0F or 0x10;
+        SlaveProcessResult result;
+        if (policy.Mode == SlaveResponseMode.Exception)
+            result = Exception(fn, policy.ExceptionCode);
+        else if (policy.WriteProtect && write)
+            result = Exception(fn, ExceptionIllegalDataAddress);
+        else
         {
-            0x01 => ReadBits(fn, unit.Coils, pdu),
-            0x02 => ReadBits(fn, unit.DiscreteInputs, pdu),
-            0x03 => ReadRegisters(fn, unit.HoldingRegisters, pdu),
-            0x04 => ReadRegisters(fn, unit.InputRegisters, pdu),
-            0x05 => WriteSingleCoil(unit.Coils, pdu),
-            0x06 => WriteSingleRegister(unit.HoldingRegisters, pdu),
-            0x0F => WriteMultipleCoils(unit.Coils, pdu),
-            0x10 => WriteMultipleRegisters(unit.HoldingRegisters, pdu),
-            _ => Exception(fn, ExceptionIllegalFunction)
-        };
+            result = fn switch
+            {
+                0x01 => ReadBits(fn, unit.Coils, pdu),
+                0x02 => ReadBits(fn, unit.DiscreteInputs, pdu),
+                0x03 => ReadRegisters(fn, unit.HoldingRegisters, pdu),
+                0x04 => ReadRegisters(fn, unit.InputRegisters, pdu),
+                0x05 => WriteSingleCoil(unit.Coils, pdu),
+                0x06 => WriteSingleRegister(unit.HoldingRegisters, pdu),
+                0x0F => WriteMultipleCoils(unit.Coils, pdu),
+                0x10 => WriteMultipleRegisters(unit.HoldingRegisters, pdu),
+                _ => Exception(fn, ExceptionIllegalFunction)
+            };
+        }
+
+        if (rulesChanged)
+            result = result with { DataChanged = true };
+        if (policy.Mode == SlaveResponseMode.Silent && result.ResponsePdu is not null)
+            return result with { ResponsePdu = null, Action = SlaveResponseAction.Suppress };
+        if (policy.Mode == SlaveResponseMode.Delay && result.ResponsePdu is not null && policy.DelayMilliseconds > 0)
+            return result with { Action = SlaveResponseAction.Delay, DelayMilliseconds = policy.DelayMilliseconds };
+        return result;
     }
 
     private static SlaveProcessResult ReadBits(byte fn, bool[] area, ReadOnlySpan<byte> pdu)
