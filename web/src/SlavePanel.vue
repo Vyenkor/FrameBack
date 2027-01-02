@@ -291,6 +291,11 @@ function commitAlias(address: number) {
 let savingResponse = false
 let responseQueued = false
 async function saveResponse() {
+  const delay = s.params.slaveResponse.delayMilliseconds
+  if (typeof delay !== 'number' || !Number.isInteger(delay) || delay < 0 || delay > 10000) {
+    error.value = '延迟回复范围为 0 至 10000 毫秒'
+    return
+  }
   if (savingResponse) { responseQueued = true; return }
   savingResponse = true
   error.value = ''
