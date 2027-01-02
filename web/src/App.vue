@@ -347,10 +347,10 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
   <main ref="panel" :key="current.id" :data-session="current.id">
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">
+      <SlavePanel v-if="isSlave(device)" :s="device" :controller="controller" @edited="workspace.history.record(device)" />
       <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)" @save="library?.saveHistory($event)"
         @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
-      <SlavePanel v-if="isSlave(device)" :s="device" :controller="controller" @edited="workspace.history.record(device)" />
-      <template v-else>
+      <template v-if="!isSlave(device)">
         <MonitorPanel :s="device" />
         <RequestPanel ref="request" :s="device" :controller="controller" />
       </template>

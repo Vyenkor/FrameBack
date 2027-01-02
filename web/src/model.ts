@@ -148,7 +148,7 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
   return {
     id, protocol, params: { ...params, slaveInitialValues: (params.slaveInitialValues ?? []).map(cell => ({ ...cell })), slaveAliases: (params.slaveAliases ?? []).map(item => ({ ...item })), slaveResponse: { ...params.slaveResponse } }, generation: 0, opening: false, disconnecting: false,
     localAddress: '', remoteAddress: '', peers: [] as PeerInfo[], targetPeer: '',
-    slave: null as SlaveSnapshot | null, slaveHeight: 460, slaveChanged: {} as Record<string, number>,
+    slave: null as SlaveSnapshot | null, slaveHeight: 560, slaveChanged: {} as Record<string, number>,
     issue: null as Issue | null, linkError: '', openFailed: false, busy: false, closed: false,
     raw: '', sendFormat: 'HEX' as ConversionFormat, assisted: false, editingHex: false, frame: '', touched: false,
     autoCRC: false, checksum: 'none' as ChecksumMode, lastChecksum: 'crc' as Exclude<ChecksumMode, 'none'>, series: null as Series | null, librarySending: false,

@@ -278,7 +278,7 @@ async function reset() {
 <template>
   <section id="slavePanel" :style="{ '--slave-height': s.slaveHeight + 'px' }">
     <PanelGrip id="slaveGrip" v-model="s.slaveHeight" aria-label="调整从站数据表高度" aria-controls="slaveTable"
-      :min="220" :max="680" :initial="460" reverse />
+      :min="220" :max="680" :initial="560" />
     <div class="bar slaveBar">
       <div class="segment" role="tablist" aria-label="从站数据区">
         <button v-for="item in areas" :key="item.id" type="button" role="tab"

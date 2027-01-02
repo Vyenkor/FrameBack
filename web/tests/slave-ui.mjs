@@ -128,6 +128,41 @@ try {
 
   await page.waitForSelector('#slavePanel')
   assert.equal(await page.locator('#request').count(), 0)
+
+  const layout = await page.evaluate(() => {
+    const slave = document.getElementById('slavePanel')
+    const log = document.getElementById('logPanel')
+    const grip = document.getElementById('slaveGrip')
+    const slaveBox = slave.getBoundingClientRect()
+    const logBox = log.getBoundingClientRect()
+    const gripBox = grip.getBoundingClientRect()
+    return {
+      slaveBeforeLog: !!(slave.compareDocumentPosition(log) & Node.DOCUMENT_POSITION_FOLLOWING),
+      slaveBottom: slaveBox.bottom,
+      slaveHeight: slaveBox.height,
+      logTop: logBox.top,
+      logHeight: logBox.height,
+      gripTop: gripBox.top,
+      gripBottom: gripBox.bottom,
+    }
+  })
+  assert.ok(layout.slaveBeforeLog)
+  assert.ok(layout.slaveBottom <= layout.logTop + 1)
+  assert.ok(layout.slaveHeight > layout.logHeight)
+  assert.ok(layout.gripTop < layout.slaveBottom && layout.gripBottom > layout.slaveBottom)
+
+  const gripBox = await page.locator('#slaveGrip').boundingBox()
+  const startHeight = (await page.locator('#slavePanel').boundingBox()).height
+  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + 2)
+  await page.mouse.down()
+  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + 42, { steps: 3 })
+  await page.mouse.up()
+  await page.waitForTimeout(80)
+  assert.equal((await page.locator('#slavePanel').boundingBox()).height, startHeight + 40)
+  await page.dblclick('#slaveGrip')
+  await page.waitForTimeout(80)
+  assert.equal((await page.locator('#slavePanel').boundingBox()).height, startHeight)
+
   assert.match(await page.innerText('#slaveUnitBadge'), /站号\s*#5/)
   const areaTexts = await page.locator('#slavePanel [role=tablist] button').allInnerTexts()
   assert.equal(areaTexts.length, 4)
