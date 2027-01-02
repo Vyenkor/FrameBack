@@ -119,7 +119,8 @@ function slaveFields(a: SlaveProfileFields): SlaveProfileFields {
     slaveInitialValues: sanitizeInitialValues(a.slaveInitialValues, windows),
     slaveAliases: sanitizeAliases(a.slaveAliases, windows),
     slaveResponse: sanitizeResponse(a.slaveResponse),
-    slaveRows: ['10', '20', '50', '100', 'fit'].includes(String(a.slaveRows)) ? String(a.slaveRows) : defaults.slaveRows,
+    // 历史配置沿用旧默认；新建会话才使用 parameters() 的当前默认值。
+    slaveRows: ['10', '20', '50', '100', 'fit'].includes(String(a.slaveRows)) ? String(a.slaveRows) : '10',
     slaveHideAlias: a.slaveHideAlias === true,
     slavePlcAddresses: a.slavePlcAddresses === true,
     slaveAddressInCell: a.slaveAddressInCell === true,

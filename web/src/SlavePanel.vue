@@ -28,6 +28,7 @@ const format = ref<RegFormat>('U16')
 const search = ref('')
 const error = ref('')
 const busy = ref(false)
+const displayOpen = ref(false)
 const drafts = ref<Record<number, string>>({})
 const aliasDrafts = ref<Record<number, string>>({})
 
@@ -47,7 +48,7 @@ const values = computed<(boolean | number)[]>(() => s.slave ? s.slave[area.value
 const rowCount = computed(() => {
   if (s.params.slaveRows === 'fit') return Math.max(1, values.value.length)
   const n = Number(s.params.slaveRows)
-  return Number.isFinite(n) && n > 0 ? n : 10
+  return Number.isFinite(n) && n > 0 ? n : 20
 })
 const aliasMap = computed(() => {
   const map = new Map<number, string>()
@@ -126,6 +127,43 @@ function onTableScroll(event: Event) {
   scrollLeft.value = target.scrollLeft
   scrollTop.value = target.scrollTop
 }
+function onDisplayToggle(event: Event) {
+  displayOpen.value = (event.target as HTMLElement).matches(':popover-open')
+}
+function moveCell(address: number, delta: number) {
+  const index = rows.value.findIndex(row => row.address === address)
+  const target = rows.value[index + delta]
+  if (!target) return
+  const selector = activeMeta.value.bit
+    ? `[data-slave-toggle="${target.address}"]`
+    : `[data-slave-input="${target.address}"]`
+  const el = tableEl.value?.querySelector<HTMLElement>(selector)
+  if (!el) return
+  el.focus({ preventScroll: true })
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  if (el instanceof HTMLInputElement) el.select()
+}
+function onCellKeydown(address: number, event: KeyboardEvent, current?: number) {
+  const control = event.target as HTMLElement
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    if (current !== undefined) {
+      delete drafts.value[address]
+      const input = control as HTMLInputElement
+      input.value = formatRegister(current)
+    }
+    control.blur()
+    return
+  }
+  const delta = event.key === 'ArrowUp' ? -1
+    : event.key === 'ArrowDown' ? 1
+      : event.key === 'ArrowLeft' ? -rowCount.value
+        : event.key === 'ArrowRight' ? rowCount.value
+          : 0
+  if (!delta) return
+  event.preventDefault()
+  moveCell(address, delta)
+}
 const visibleRowFirst = computed(() => Math.max(0, Math.floor(scrollTop.value / 25) - 4))
 const visibleRowEnd = computed(() => Math.ceil((scrollTop.value + viewportHeight.value) / 25) + 4)
 function visibleRows(rows: SheetRowItem[]) {
@@ -173,6 +211,9 @@ function parseRegister(text: string): number | null {
 }
 function displayValue(address: number, value: number) {
   return address in drafts.value ? drafts.value[address] : formatRegister(value)
+}
+function clearSearch() {
+  search.value = ''
 }
 function onInput(address: number, event: Event) {
   error.value = ''
@@ -288,50 +329,67 @@ async function reset() {
         </button>
       </div>
       <div class="tools slaveTools">
-        <span class="slaveBadge mono" id="slaveUnitBadge">站号 #{{ s.slave?.unitId ?? s.params.slaveUnitId }}</span>
-        <label class="toolField">Rows
-          <select id="slaveRows" v-model="s.params.slaveRows" aria-label="Rows" @change="saveViewOption">
-            <option value="10">10</option>
-            <option value="20">20</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-            <option value="fit">Fit to Quantity</option>
+        <span class="slaveBadge mono" id="slaveUnitBadge">站号 {{ s.slave?.unitId ?? s.params.slaveUnitId }}</span>
+        <div class="toolCluster" role="group" aria-label="表格布局">
+          <label class="toolField">行数
+            <select id="slaveRows" v-model="s.params.slaveRows" aria-label="每列行数" @change="saveViewOption">
+              <option value="10">10</option>
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="fit">按数量自适应</option>
+            </select>
+          </label>
+          <select v-if="!activeMeta.bit" id="slaveFormat" v-model="format" aria-label="寄存器显示格式">
+            <option value="U16">无符号 (U16)</option>
+            <option value="I16">有符号 (I16)</option>
+            <option value="HEX">十六进制 (HEX)</option>
           </select>
-        </label>
-        <select v-if="!activeMeta.bit" id="slaveFormat" v-model="format" aria-label="寄存器显示格式">
-          <option value="U16">无符号 (U16)</option>
-          <option value="I16">有符号 (I16)</option>
-          <option value="HEX">十六进制 (HEX)</option>
-        </select>
+        </div>
         <label class="slaveSearch"><Icon name="search" />
-          <input id="slaveAddrSearch" v-model="search" type="search" placeholder="按地址筛选" aria-label="按地址筛选">
+          <input id="slaveAddrSearch" v-model="search" type="search" placeholder="搜索地址或别名" aria-label="搜索地址或别名">
         </label>
+        <button id="slaveDisplayButton" type="button" class="lite displayButton" popovertarget="slaveDisplayMenu"
+          aria-haspopup="dialog" aria-controls="slaveDisplayMenu" :aria-expanded="displayOpen" data-tip="表格显示选项">
+          <Icon name="options" />显示
+        </button>
+        <div class="responseCluster" role="group" aria-label="响应故障">
+          <span class="responseLabel">响应故障</span>
+          <select id="responseMode" v-model="s.params.slaveResponse.mode" aria-label="响应故障" @change="saveResponse">
+            <option v-for="mode in responseModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
+          </select>
+          <label v-if="s.params.slaveResponse.mode === 'Delay'" class="delayField">毫秒
+            <input id="responseDelay" type="number" min="0" max="10000" v-model.number="s.params.slaveResponse.delayMilliseconds" @change="saveResponse">
+          </label>
+        </div>
         <button id="slaveReset" type="button" class="lite" :disabled="busy || !s.slave"
-          data-tip="恢复为当前会话保存的初始值" @click="reset"><Icon name="reset" />重置</button>
+          data-tip="恢复为当前会话保存的初始值" @click="reset"><Icon name="reset" />恢复初始值</button>
       </div>
     </div>
-    <div class="slaveOptions">
-      <label class="checkOption"><input id="hideAliasColumns" type="checkbox" v-model="s.params.slaveHideAlias" @change="saveViewOption">Hide Alias Columns</label>
-      <label class="checkOption"><input id="plcAddresses" type="checkbox" v-model="s.params.slavePlcAddresses" @change="saveViewOption">PLC Addresses (Base 1)</label>
-      <label class="checkOption"><input id="addressInCell" type="checkbox" v-model="s.params.slaveAddressInCell" @change="saveViewOption">Address in Cell</label>
-      <span class="responseLabel">响应</span>
-      <select id="responseMode" v-model="s.params.slaveResponse.mode" aria-label="响应故障" @change="saveResponse">
-        <option v-for="mode in responseModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
-      </select>
-      <label v-if="s.params.slaveResponse.mode === 'Delay'" class="delayField">毫秒
-        <input id="responseDelay" type="number" min="0" max="10000" v-model.number="s.params.slaveResponse.delayMilliseconds" @change="saveResponse">
-      </label>
+    <div id="slaveDisplayMenu" popover="auto" role="dialog" aria-label="表格显示选项" @toggle="onDisplayToggle">
+      <strong>表格显示</strong>
+      <label class="checkOption"><input id="hideAliasColumns" type="checkbox" v-model="s.params.slaveHideAlias" @change="saveViewOption">隐藏别名列</label>
+      <label class="checkOption"><input id="plcAddresses" type="checkbox" v-model="s.params.slavePlcAddresses" @change="saveViewOption">PLC 地址（从 1 开始）</label>
+      <label class="checkOption"><input id="addressInCell" type="checkbox" v-model="s.params.slaveAddressInCell" @change="saveViewOption">单元格显示地址</label>
+      <small>值单元格支持方向键移动，Enter 提交，Esc 放弃。</small>
     </div>
     <div v-if="error" id="slaveError" class="bad slaveError" role="alert">{{ error }}</div>
     <div id="slaveTable" ref="tableEl" class="slaveTable" role="region" :aria-label="activeMeta.label + '数据表'" @scroll.passive="onTableScroll">
       <div v-if="!s.slave" class="empty">正在加载从站数据表…</div>
-      <div v-else-if="!rows.length" class="empty">无匹配地址</div>
+      <div v-else-if="!rows.length" class="empty slaveEmpty">
+        <template v-if="search.trim()">
+          <strong>没有找到匹配的地址或别名</strong>
+          <p>当前搜索：{{ search.trim() }}</p>
+          <button id="clearSlaveSearch" type="button" class="lite" @click="clearSearch">清除搜索</button>
+        </template>
+        <template v-else>当前数据区没有数据</template>
+      </div>
       <div v-else class="slaveSheet" :class="{ hideAlias: s.params.slaveHideAlias, addressInCell: s.params.slaveAddressInCell }" role="grid" :data-rows-per-group="rowCount"
         :style="{ width: sheetWidth + 'px', height: sheetHeight + 'px' }">
         <div v-for="group in visibleGroups" :key="group.key" class="sheetGroup" role="rowgroup" :style="{ left: group.left + 'px' }">
           <div class="sheetHead" role="row">
             <span class="rowIndex" role="columnheader"></span>
-            <span v-if="!s.params.slaveHideAlias" class="aliasHead" role="columnheader">Alias</span>
+            <span v-if="!s.params.slaveHideAlias" class="aliasHead" role="columnheader">别名</span>
             <span class="valueHead" role="columnheader">{{ displayWindowAddress(group.startAddress) }}</span>
           </div>
           <div class="sheetRows">
@@ -339,8 +397,8 @@ async function reset() {
               :class="{ masterUpdated: row.changed }" :data-slave-addr="row.address" :style="{ top: row.slot * 25 + 'px' }">
               <span class="rowIndex" role="rowheader">{{ displayRowIndex(row) }}</span>
               <input v-if="!s.params.slaveHideAlias" class="aliasInput" :data-slave-alias="row.address"
-                :aria-label="`地址 ${row.address} Alias`" :value="displayAlias(row.address, row.alias)"
-                autocomplete="off" spellcheck="false" maxlength="60"
+                :aria-label="`地址 ${row.address} 别名`" :value="displayAlias(row.address, row.alias)"
+                placeholder="命名" autocomplete="off" spellcheck="false" maxlength="60"
                 @input="onAliasInput(row.address, $event)"
                 @blur="commitAlias(row.address)"
                 @keydown.enter.prevent="commitAlias(row.address)">
@@ -349,8 +407,9 @@ async function reset() {
                 <button v-if="activeMeta.bit" type="button" class="bitToggle"
                   :class="{ on: Boolean(row.value) }" :aria-pressed="Boolean(row.value)"
                   :data-slave-toggle="row.address" :disabled="busy"
-                  @click="toggleBit(row.address, Boolean(row.value))">
-                  {{ row.value ? '1 (ON)' : '0 (OFF)' }}
+                  @click="toggleBit(row.address, Boolean(row.value))"
+                  @keydown="onCellKeydown(row.address, $event)">
+                  {{ row.value ? '1 开' : '0 关' }}
                 </button>
                 <input v-else class="regInput mono" :data-slave-input="row.address"
                   :aria-label="`${activeMeta.label} 地址 ${row.address}`"
@@ -358,7 +417,8 @@ async function reset() {
                   autocomplete="off" spellcheck="false"
                   @input="onInput(row.address, $event)"
                   @blur="commitRegister(row.address, Number(row.value))"
-                  @keydown.enter.prevent="commitRegister(row.address, Number(row.value))">
+                  @keydown.enter.prevent="commitRegister(row.address, Number(row.value))"
+                  @keydown="onCellKeydown(row.address, $event, Number(row.value))">
               </div>
             </div>
           </div>

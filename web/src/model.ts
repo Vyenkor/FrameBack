@@ -37,10 +37,10 @@ export const parameters = (sessionCount = 0) => ({
   slaveInitialValues: [] as SlaveCell[],
   slaveAliases: [] as SlaveAlias[],
   slaveResponse: { mode: 'Normal', delayMilliseconds: 0 } as SlaveResponseSettings,
-  slaveRows: '10',
+  slaveRows: '20',
   slaveHideAlias: false,
   slavePlcAddresses: false,
-  slaveAddressInCell: false,
+  slaveAddressInCell: true,
 })
 export type Issue = { key: ConnectionKey, message: string }
 function validIpv4(ip: string) {

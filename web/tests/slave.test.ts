@@ -43,6 +43,12 @@ function slaveParams() {
 }
 
 describe('Modbus TCP/RTU slave mode', () => {
+  it('uses readable defaults for newly created slave workspaces', () => {
+    const p = parameters()
+    expect(p.slaveRows).toBe('20')
+    expect(p.slaveAddressInCell).toBe(true)
+  })
+
   it('uses unified Master/Slave labels for TCP and RTU', () => {
     expect(modeLabel(newSession('a', 'TCP', { ...parameters(), role: 'client' }))).toBe('TCP 主站')
     expect(modeLabel(newSession('b', 'TCP', { ...parameters(), role: 'slave', localPort: '5020' }))).toBe('TCP 从站')
@@ -163,8 +169,9 @@ describe('Modbus TCP/RTU slave mode', () => {
       slaveInitialValues: [{ area: 'holdingRegisters', address: 41, value: 555 }],
       slaveAliases: [{ area: 'holdingRegisters', address: 41, alias: 'Temp. 1' }],
       slaveResponse: { mode: 'Delay', delayMilliseconds: 200 },
-      slaveRows: '20',
+      slaveRows: '50',
       slavePlcAddresses: true,
+      slaveAddressInCell: false,
     })
     history.record(rtuSlave)
     const restored = new SessionHistory(storage)
@@ -178,8 +185,9 @@ describe('Modbus TCP/RTU slave mode', () => {
       slaveInitialValues: [{ area: 'holdingRegisters', address: 41, value: 555 }],
       slaveAliases: [{ area: 'holdingRegisters', address: 41, alias: 'Temp. 1' }],
       slaveResponse: { mode: 'Delay', delayMilliseconds: 200 },
-      slaveRows: '20',
+      slaveRows: '50',
       slavePlcAddresses: true,
+      slaveAddressInCell: false,
     })
     expect(restored.rows[0]).not.toHaveProperty('slaveDataRules')
     expect(deviceRow(restored.rows[0]).slaveResponse).not.toHaveProperty('writeProtect')
@@ -208,6 +216,8 @@ describe('Modbus TCP/RTU slave mode', () => {
       slaveCoilsStart: '0',
       slaveHoldingRegistersStart: '0',
       slaveResponse: { mode: 'Normal', delayMilliseconds: 0 },
+      slaveRows: '10',
+      slaveAddressInCell: false,
     })
     expect(legacy.rows[0]).not.toHaveProperty('slaveDataRules')
     expect(buildSlaveConfig({ ...parameters(), ...legacy.rows[0] } as ReturnType<typeof parameters>).response).toEqual({ mode: 'Normal', delayMilliseconds: 0 })
