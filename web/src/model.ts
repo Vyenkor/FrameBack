@@ -67,13 +67,15 @@ function insideWindow(cell: SlaveCell, window: SlaveAreaWindow) {
 export function buildSlaveConfig(p: Connection): SlaveConfig {
   const areas = slaveWindows(p)
   const initialValues = (p.slaveInitialValues ?? []).filter(cell => insideWindow(cell, areas[cell.area]))
+  const delay = p.slaveResponse?.delayMilliseconds
+  const validDelay = typeof delay === 'number' && Number.isInteger(delay) && delay >= 0 && delay <= 10000 ? delay : 0
   return {
     unitId: +p.slaveUnitId,
     areas,
     initialValues,
     response: {
       mode: p.slaveResponse?.mode ?? 'Normal',
-      delayMilliseconds: p.slaveResponse?.delayMilliseconds ?? 0,
+      delayMilliseconds: validDelay,
     },
   }
 }
@@ -99,8 +101,11 @@ function validateSlaveFields(protocol: Protocol, p: Connection): Issue | null {
       return { key: item.quantity, message: `${item.label}起始地址加数量不能超过 65536` }
   }
   const response = p.slaveResponse
-  if (response && (response.delayMilliseconds < 0 || response.delayMilliseconds > 10000))
-    return { key: 'slaveResponse', message: '延迟回复范围为 0 至 10000 毫秒' }
+  if (response?.mode === 'Delay') {
+    const delay = response.delayMilliseconds
+    if (typeof delay !== 'number' || !Number.isInteger(delay) || delay < 0 || delay > 10000)
+      return { key: 'slaveResponse', message: '延迟回复范围为 0 至 10000 毫秒' }
+  }
   return null
 }
 export function validate(protocol: Protocol, p: Connection): Issue | null {

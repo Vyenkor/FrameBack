@@ -72,6 +72,9 @@ describe('Modbus TCP/RTU slave mode', () => {
     expect(validate('TCP', { ...base, slaveInputRegistersStart: '65535', slaveInputRegistersQuantity: '2' })?.key).toBe('slaveInputRegistersQuantity')
     expect(validate('TCP', { ...base, slaveInputRegistersStart: '65535', slaveInputRegistersQuantity: '1' })).toBeNull()
     expect(validate('TCP', { ...base, slaveResponse: { mode: 'Delay', delayMilliseconds: 10001 } })?.key).toBe('slaveResponse')
+    expect(validate('TCP', { ...base, slaveResponse: { mode: 'Delay', delayMilliseconds: 12.5 } })?.key).toBe('slaveResponse')
+    expect(validate('TCP', { ...base, slaveResponse: { mode: 'Delay', delayMilliseconds: '' as unknown as number } })?.key).toBe('slaveResponse')
+    expect(validate('TCP', { ...base, slaveResponse: { mode: 'Busy', delayMilliseconds: '' as unknown as number } })).toBeNull()
   })
 
   it('builds nested window configuration with protocol-address initial values', () => {

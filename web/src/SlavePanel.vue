@@ -292,7 +292,8 @@ let savingResponse = false
 let responseQueued = false
 async function saveResponse() {
   const delay = s.params.slaveResponse.delayMilliseconds
-  if (typeof delay !== 'number' || !Number.isInteger(delay) || delay < 0 || delay > 10000) {
+  if (s.params.slaveResponse.mode === 'Delay' &&
+      (typeof delay !== 'number' || !Number.isInteger(delay) || delay < 0 || delay > 10000)) {
     error.value = '延迟回复范围为 0 至 10000 毫秒'
     return
   }
