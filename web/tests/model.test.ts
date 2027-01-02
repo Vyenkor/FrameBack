@@ -16,6 +16,24 @@ describe('connection settings', () => {
     expect(s.params.port).toBe('3000000000')
     expect(s.opening).toBe(false)
   })
+  it('clears monitor values only when reopening a different endpoint', async () => {
+    const s = session()
+    let generation = 0
+    const ctl = new Controller((async (action: string) => action === 'open' ? ++generation : undefined) as Call)
+    const variable = {
+      key: '1:holdingRegisters:0', unit: 1, area: 'holdingRegisters' as const,
+      address: 0, value: 10, updated: '12:00:00.000', changedAt: 1, changes: 0,
+    }
+    await ctl.connect(s)
+    s.monitor.values[variable.key] = variable
+
+    await ctl.connect(s)
+    expect(s.monitor.values[variable.key]?.value).toBe(10)
+
+    s.params.ip = '192.168.1.21'
+    await ctl.connect(s)
+    expect(s.monitor.values).toEqual({})
+  })
   it('matches the next suggested host without exceeding the IPv4 range', () => {
     expect(parameters().ip).toBe('192.168.1.20')
     expect(parameters(1).ip).toBe('192.168.1.21')

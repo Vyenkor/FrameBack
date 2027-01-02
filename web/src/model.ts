@@ -160,7 +160,7 @@ export function newSession(id: string, protocol: Protocol, params: Connection) {
     reading: newForm('3'), writing: newForm('5'), write: false, tid: 1,
     version: 0, preview: null as Preview | null, validating: false, invalid: '', error: '',
     connectedAt: 0, height: 64, rawSelection: selection(),
-    rounds: [] as Round[], nextRound: 0, logSeq: 0, rows: [] as LinkEvent[], monitor: newMonitor(), tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
+    rounds: [] as Round[], nextRound: 0, logSeq: 0, rows: [] as LinkEvent[], monitor: newMonitor(), monitorLink: '', tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
     scroll: 0, panelScroll: 0, follow: true, unread: false
   }
 }
@@ -261,6 +261,9 @@ export class Controller {
     const endpoint = { protocol: s.protocol, ip: client ? p.ip : '', port: client ? +p.port : 0, serial: p.serial,
       speed: +p.speed, bits: +p.bits, parity: p.parity, stop: +p.stop, dtr: p.dtr, rts: p.rts,
       role: p.role, localIp: p.localIp.trim(), localPort: s.protocol === 'TCP' ? +p.localPort : 0 }
+    const monitorLink = s.protocol === 'TCP'
+      ? `TCP:${p.ip}:${p.port}`
+      : `RTU:${p.serial}:${p.speed}:${p.bits}:${p.parity}:${p.stop}`
     s.opening = true
     try {
       if (isSlave(s)) {
@@ -268,6 +271,10 @@ export class Controller {
       }
       const generation = await this.call<number>('open', s.id, { endpoint })
       if (!s.closed) {
+        if (!isSlave(s) && s.monitorLink !== monitorLink) {
+          s.monitor = newMonitor()
+          s.monitorLink = monitorLink
+        }
         s.generation = generation
         s.connectedAt = Date.now()
         s.result = ''

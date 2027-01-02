@@ -232,6 +232,20 @@ it('keeps monitor variables separate for different stations at the same address'
   expect(Object.keys(s.monitor.values)).toHaveLength(2)
 })
 
+it('uses the RTU station in monitor keys',()=>{
+  const s=newSession('monunits-rtu','RTU',parameters())
+  const unit1='01 03 00 00 00 01 84 0A'
+  const unit2='02 03 00 00 00 01 84 39'
+  const answer1='01 03 02 00 0A 38 43'
+  const answer2='02 03 02 00 14 FC 4B'
+  appendEvent(s,{...base,type:'tx',hex:unit1})
+  appendEvent(s,{...base,type:'rx',hex:answer1,status:'reply',matchedHex:answer1})
+  appendEvent(s,{...base,type:'tx',hex:unit2})
+  appendEvent(s,{...base,type:'rx',hex:answer2,status:'reply',matchedHex:answer2})
+  expect(s.monitor.values['1:holdingRegisters:0']?.value).toBe(10)
+  expect(s.monitor.values['2:holdingRegisters:0']?.value).toBe(20)
+})
+
 it('retains only the latest transaction window without breaking row indexes or monitor state',()=>{
   const s=newSession('prune','TCP',parameters())
   appendEvent(s,{...base,type:'tx',hex:request})
