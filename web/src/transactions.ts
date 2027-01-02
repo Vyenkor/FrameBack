@@ -9,6 +9,7 @@ export interface Round {
   time:string
   indices:number[]
   state:'等待'|'正常'|'异常'|'超时'|'失败'|'回显'|'接收'
+  slaveKey?:string
   ms?:number
   fn?:number
   addr?:number
@@ -27,6 +28,17 @@ export const locationText = (t:Round) => t.addr == null ? '—' :
 export const direction = (r:LinkEvent) => ({tx:'TX',rx:'RX',timeout:'超时',failed:'发送失败',closed:'断开',peers:''})[r.type]
 export const size = (r:LinkEvent) => r.hex ? (r.hex.length+1)/3 : 0
 const bytes = (hex:string) => hex ? hex.split(' ').map(b=>parseInt(b,16)) : []
+function slaveEventKey(r: LinkEvent, tcp: boolean) {
+  if (!tcp) return r.peer ?? ''
+  const data = bytes(r.hex)
+  const tid = data.length >= 2 ? data[0] * 256 + data[1] : -1
+  return `${r.peer ?? ''}:${tid}`
+}
+function newSlaveRound(s: Session, time: string, key: string) {
+  const round: Round = { id: ++s.nextRound, time, indices: [], state: '等待', format: 'U16', open: false, slaveKey: key }
+  s.rounds.push(round)
+  return round
+}
 
 export function hasCRC(data:number[]) {
   if (data.length < 4) return false
@@ -78,15 +90,17 @@ export function pruneTransactions(s: Session, limit = transactionRetention) {
 export function appendEvent(s:Session, r:LinkEvent) {
   s.logSeq++
   if (isSlave(s)) {
-    let t = s.rounds.at(-1)
+    const tcp = s.protocol === 'TCP'
+    const key = slaveEventKey(r, tcp)
+    let t: Round | undefined
     if (r.type === 'rx') {
-      if (t?.state === '等待') t.state = '接收'
-      s.rounds.push({ id: ++s.nextRound, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
-      t = s.rounds.at(-1)!
-      decode(t, bytes(r.hex), s.protocol === 'TCP')
-    } else if (!t || t.state !== '等待') {
-      s.rounds.push({ id: ++s.nextRound, time: r.time, indices: [], state: '等待', format: 'U16', open: false })
-      t = s.rounds.at(-1)!
+      t = newSlaveRound(s, r.time, key)
+      decode(t, bytes(r.hex), tcp)
+    } else if (r.type === 'tx') {
+      t = s.rounds.find(round => round.state === '等待' && round.slaveKey === key) ?? newSlaveRound(s, r.time, key)
+    } else {
+      const last = s.rounds.at(-1)
+      t = last?.state === '等待' ? last : newSlaveRound(s, r.time, key)
     }
     t.indices.push(s.rows.length)
     s.rows.push(r)

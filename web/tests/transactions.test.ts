@@ -110,6 +110,20 @@ it('completes TCP server write transactions immediately and keeps subsequent pee
   expect(s.rounds.map(r=>r.state)).toEqual(['正常','接收'])
   expect(metrics(s.rounds)).toEqual({total:1,ok:1,errors:0,timeout:0,rate:'100%',avg:'—'})
 })
+it('groups concurrent TCP slave responses with the requesting master and transaction',()=>{
+  const s=newSession('slvgrp','TCP',{...parameters(),role:'slave',localIp:'127.0.0.1',localPort:'5020'})
+  const req=(tid:number)=>`00 0${tid} 00 00 00 06 01 03 00 00 00 01`
+  const res=(tid:number)=>`00 0${tid} 00 00 00 05 01 03 02 00 2A`
+  appendEvent(s,{...base,type:'rx',hex:req(1),peer:'127.0.0.1:5001'})
+  appendEvent(s,{...base,type:'rx',hex:req(2),peer:'127.0.0.1:5002'})
+  appendEvent(s,{...base,type:'tx',hex:res(1),status:'sent',peer:'127.0.0.1:5001'})
+  appendEvent(s,{...base,type:'tx',hex:res(2),status:'sent',peer:'127.0.0.1:5002'})
+  expect(s.rounds).toHaveLength(2)
+  expect(s.rounds[0].indices).toEqual([0,2])
+  expect(s.rounds[1].indices).toEqual([1,3])
+  expect(s.rounds.map(t=>t.state)).toEqual(['正常','正常'])
+})
+
 it('exports the peer address as the final CSV field and leaves it empty when absent',()=>{
   const t:Round={id:1,time:base.time,indices:[],open:false,state:'正常',format:'U16'}
   const rows=[
