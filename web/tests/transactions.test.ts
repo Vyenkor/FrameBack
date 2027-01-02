@@ -162,11 +162,22 @@ it('assigns concurrent TCP slave write failures to the failing master transactio
   expect(s.rounds[1].state).toBe('等待')
 })
 
+it('matches a one-byte partial TCP slave response by peer',()=>{
+  const s=newSession('slaveonebyte','TCP',{...parameters(),role:'slave',localIp:'127.0.0.1',localPort:'5020'})
+  const peer='127.0.0.1:5001'
+  appendEvent(s,{...base,type:'rx',hex:'00 01 00 00 00 06 01 03 00 00 00 01',peer})
+  appendEvent(s,{...base,type:'tx',hex:'00',peer})
+  appendEvent(s,{...base,type:'failed',hex:'',status:'failed',peer})
+  expect(s.rounds).toHaveLength(1)
+  expect(s.rounds[0].indices).toEqual([0,1,2])
+  expect(s.rounds[0].state).toBe('失败')
+})
+
 it('marks a slave transaction failed after a partial response write',()=>{
   const s=newSession('slavepartial','RTU',{...parameters(),role:'slave',serial:'COM3',slaveUnitId:'2'})
   appendEvent(s,{...base,type:'rx',hex:'02 03 00 00 00 01 84 39'})
   appendEvent(s,{...base,type:'tx',hex:'02 03'})
-  appendEvent(s,{...base,type:'failed',hex:'',status:'failed',note:'从站响应串口写入中断，已发送 2 字节'})
+  appendEvent(s,{...base,type:'failed',hex:'',status:'failed',note:'从站响应串口写入中断，已确认发送 2 字节，后续写入结果未知'})
   expect(s.rounds).toHaveLength(1)
   expect(s.rounds[0].indices).toEqual([0,1,2])
   expect(s.rounds[0].state).toBe('失败')

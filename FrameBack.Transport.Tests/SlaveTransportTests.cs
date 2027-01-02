@@ -201,7 +201,7 @@ public sealed class SlaveTransportTests
         Assert.Equal("", partialTx.Status);
         Assert.Equal("failed", failed.Type);
         Assert.Equal("failed", failed.Status);
-        Assert.Contains("已发送 2 字节", failed.Note);
+        Assert.Contains("已确认发送 2 字节，后续写入结果未知", failed.Note);
         Assert.Equal("closed", closed.Type);
     }
 

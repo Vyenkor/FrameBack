@@ -106,9 +106,12 @@ export function appendEvent(s:Session, r:LinkEvent) {
       decode(t, bytes(r.hex), tcp)
       if (!slaveExpectsResponse(s, r, tcp)) t.state = '接收'
     } else if (r.type === 'tx') {
+      const peerPrefix = tcp ? `${r.peer ?? ''}:` : ''
+      const matchByPeer = tcp && bytes(r.hex).length < 2
       for (let i = s.rounds.length - 1; i >= 0; i--) {
         const candidate = s.rounds[i]
-        if (candidate.state === '等待' && candidate.slaveKey === key) { t = candidate; break }
+        const matches = matchByPeer ? candidate.slaveKey?.startsWith(peerPrefix) : candidate.slaveKey === key
+        if (candidate.state === '等待' && matches) { t = candidate; break }
       }
       t ??= newSlaveRound(s, r.time, key)
     } else {

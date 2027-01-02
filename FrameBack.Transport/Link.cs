@@ -599,7 +599,8 @@ public sealed class Link : IAsyncDisposable
                 {
                     if (confirmed > 0) Emit("tx", response.AsSpan(0, confirmed));
                     var reason = ex is OperationCanceledException or TimeoutException ? "写入超时" : "串口写入中断";
-                    Emit("failed", note: $"从站响应{reason}，已发送 {confirmed} 字节", status: "failed");
+                    var detail = confirmed > 0 ? $"已确认发送 {confirmed} 字节，后续写入结果未知" : "无法确认串口已发送的字节数";
+                    Emit("failed", note: $"从站响应{reason}，{detail}", status: "failed");
                 }
             }
             finally { gate.Release(); }
