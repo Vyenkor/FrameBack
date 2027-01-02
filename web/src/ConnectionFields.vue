@@ -49,11 +49,18 @@ const slaveFields: { key: TextKey, title: string, placeholder: string }[] = [
   { key: 'slaveInputRegistersStart', title: '输入寄存器协议起始', placeholder: '0' },
   { key: 'slaveInputRegistersQuantity', title: '输入寄存器数量', placeholder: '100' },
 ]
+const localPortMemory = new WeakMap<Connection, Partial<Record<SessionRole, string>>>()
 function setRole(role: SessionRole) {
   if (props.locked || props.model.role === role) return
+  if (props.protocol === 'TCP') {
+    const currentRole = slaveMode.value ? 'slave' : 'client'
+    const memory = localPortMemory.get(props.model) ?? {}
+    memory[currentRole] = props.model.localPort
+    memory[role] ??= role === 'slave' ? props.model.port || '502' : ''
+    props.model.localPort = memory[role]!
+    localPortMemory.set(props.model, memory)
+  }
   props.model.role = role
-  if (props.protocol === 'TCP' && role === 'slave' && !props.model.localPort.trim())
-    props.model.localPort = props.model.port || '502'
   emit('change')
 }
 function update(name: TextKey, event: Event) {
