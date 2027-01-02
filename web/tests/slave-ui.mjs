@@ -301,13 +301,17 @@ try {
   await page.click('#connect')
   await page.waitForSelector('#connect:has-text("停止监听")')
   await page.evaluate(() => {
-    window.__pushNotice({ type: 'event', session: 's1', generation: 1, data: {
-      type: 'rx', time: '12:00:00.000', hex: '00 01 00 00 00 06 05 03 00 0A 00 01', note: '', status: '', peer: '127.0.0.1:51000'
+    const event = (type, time, hex, status, peer) => window.__pushNotice({ type: 'event', session: 's1', generation: 1, data: {
+      type, time, hex, note: '', status, peer
     } })
-    window.__pushNotice({ type: 'event', session: 's1', generation: 1, data: {
-      type: 'tx', time: '12:00:00.010', hex: '00 01 00 00 00 05 05 03 02 12 34', note: '', status: 'sent', peer: '127.0.0.1:51000'
-    } })
+    event('rx', '12:00:00.000', '00 01 00 00 00 06 05 03 00 0A 00 01', '', '127.0.0.1:51000')
+    event('rx', '12:00:00.010', '00 02 00 00 00 06 05 03 00 0A 00 01', '', '127.0.0.1:51001')
+    event('tx', '12:00:00.020', '00 01 00 00 00 05 05 03 02 12 34', 'sent', '127.0.0.1:51000')
+    event('tx', '12:00:00.030', '00 02 00 00 00 05 05 03 02 12 34', 'sent', '127.0.0.1:51001')
   })
+  await page.waitForSelector('[data-row="3"]')
+  assert.deepEqual(await page.locator('#records .row').evaluateAll(rows => rows.map(row => row.dataset.row)), ['0', '1', '2', '3'])
+  assert.deepEqual(await page.locator('#records .row .direction').allInnerTexts(), ['接收', '接收', '发送', '发送'])
   await page.click('#transactions')
   await page.waitForSelector('.transaction')
   await page.click('.transaction')
@@ -315,6 +319,16 @@ try {
   await page.locator('.wire').first().click({ button: 'right' })
   await page.waitForTimeout(60)
   assert.equal(await page.locator('#savePacket:popover-open').count(), 0)
+
+  await page.click('#frames')
+  await page.evaluate(() => {
+    window.__pushNotice({ type: 'event', session: 's1', generation: 1, data: {
+      type: 'rx', time: '12:00:00.040', hex: '02 03 00 00 00 01 84 38', note: '无法解析的报文，已重新同步', status: 'invalid', peer: '127.0.0.1:51000'
+    } })
+  })
+  await page.waitForSelector('[data-row="4"]')
+  assert.match(await page.locator('[data-row="4"]').innerText(), /无法解析的报文/)
+  assert.match(await page.locator('.volume.RX').innerText(), /32/)
 
   await page.selectOption('#responseMode', 'Delay')
   await page.waitForSelector('#responseDelay')
