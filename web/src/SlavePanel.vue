@@ -143,6 +143,13 @@ function moveCell(address: number, delta: number) {
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   if (el instanceof HTMLInputElement) el.select()
 }
+function caretShouldMoveInInput(input: HTMLInputElement, key: string) {
+  const start = input.selectionStart ?? 0
+  const end = input.selectionEnd ?? start
+  if (input.value && start === 0 && end === input.value.length) return false
+  if (start !== end) return true
+  return key === 'ArrowLeft' ? start > 0 : start < input.value.length
+}
 function onCellKeydown(address: number, event: KeyboardEvent, current?: number) {
   const control = event.target as HTMLElement
   if (event.key === 'Escape') {
@@ -155,6 +162,8 @@ function onCellKeydown(address: number, event: KeyboardEvent, current?: number) 
     control.blur()
     return
   }
+  if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      control instanceof HTMLInputElement && caretShouldMoveInInput(control, event.key)) return
   const delta = event.key === 'ArrowUp' ? -1
     : event.key === 'ArrowDown' ? 1
       : event.key === 'ArrowLeft' ? -rowCount.value
@@ -324,8 +333,10 @@ async function reset() {
       <div class="segment" role="tablist" aria-label="从站数据区">
         <button v-for="item in areas" :key="item.id" type="button" role="tab"
           :data-area="item.id" :aria-selected="area === item.id" :class="{ chosen: area === item.id }"
+          :aria-label="`${item.label}，${s.slave?.areas?.[item.id]?.quantity ?? 0} 项`"
+          :data-tip="`${item.label} ${s.slave?.areas?.[item.id]?.quantity ?? 0} 项`"
           @click="area = item.id; error = ''">
-          {{ item.label }}<small class="areaCount">{{ s.slave?.areas?.[item.id]?.quantity ?? 0 }}</small>
+          {{ item.label }}
         </button>
       </div>
       <div class="tools slaveTools">

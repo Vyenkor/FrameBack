@@ -13,7 +13,6 @@
 }
 #slavePanel .slaveBar .segment{flex:none;max-width:100%;overflow:auto;scrollbar-width:none}
 #slavePanel .slaveBar .segment button{height:27px;padding:0 9px;font-size:12px;gap:4px}
-#slavePanel .areaCount{font-size:11px;color:var(--muted);font-weight:400}
 #slavePanel .slaveTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .slaveBadge{
   display:inline-flex;align-items:center;height:26px;padding:0 8px;border-radius:5px;
@@ -76,8 +75,9 @@
   min-width:0;height:25px;border:0;border-right:1px solid #e5e6eb;padding:0 7px;
   background:transparent;font-size:12px;color:#30343a;outline:none
 }
-.aliasInput::placeholder{color:#c7ccd5;font-style:normal;font-weight:400}
-.aliasInput:is(:hover,:focus)::placeholder{color:#939aa5}
+.aliasInput::placeholder{color:transparent;font-style:normal;font-weight:400}
+.aliasInput:hover{background:#fcfcff}
+.aliasInput:is(:hover,:focus)::placeholder{color:#a4aab6}
 .aliasInput:focus{background:#eef0ff;box-shadow:inset 0 0 0 1px var(--blue)}
 .valueCell{display:flex;align-items:center;min-width:0;padding:0 5px;gap:5px}
 .valueCell:focus-within{background:#eef0ff;box-shadow:inset 0 0 0 1px var(--blue)}
