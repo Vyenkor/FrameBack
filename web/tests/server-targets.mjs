@@ -59,7 +59,7 @@ try {
 
   await p.selectOption('#responseMode', 'Delay')
   await p.fill('#responseDelay', '300')
-  await p.locator('#responseDelay').evaluate(el => el.dispatchEvent(new Event('change')))
+  await p.locator('#responseDelay').press('Enter')
   await p.waitForTimeout(150)
 
   const a = await connectMaster('A')
