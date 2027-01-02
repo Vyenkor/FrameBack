@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Session } from './model'
+import { isSlave, type Session } from './model'
 import type { ConversionFormat } from './conversion'
 import { code, fnName, locationText, formats, registers, size, direction, type Round } from './transactions'
 import Icon from './Icon.vue'
@@ -28,7 +28,7 @@ function navigate(e:KeyboardEvent) {
       <template v-for="{i,row} in lines" :key="i">
         <template v-if="row.hex">
           <div class="wire" :data-row="i" @dblclick="$emit('reuse',row.hex)">
-            <span class="kind" :class="direction(row)"><Icon :name="row.type==='tx'?'TX':'RX'"/>{{ row.type==='tx'?'请求':'响应' }}</span>
+            <span class="kind" :class="direction(row)"><Icon :name="row.type==='tx'?'TX':'RX'"/>{{ (isSlave(s) ? row.type==='rx' : row.type==='tx') ? '请求' : '响应' }}</span>
             <code><WireBytes :hex="row.hex" :tcp="s.protocol==='TCP'" :format="format"/></code><small>{{ size(row) }} 字节</small>
           </div><div v-if="row.note" class="bad">{{ row.note }}</div>
         </template>

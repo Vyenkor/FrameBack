@@ -289,6 +289,24 @@ try {
   assert.equal((await page.locator('#slavePanel [data-slave-toggle="20"]').innerText()).trim(), '1 开')
   assert.ok(await page.locator('#slavePanel [data-slave-addr="20"]').evaluate(el => el.classList.contains('masterUpdated')))
 
+  await page.click('#connect')
+  await page.waitForSelector('#connect:has-text("停止监听")')
+  await page.evaluate(() => {
+    window.__pushNotice({ type: 'event', session: 's1', generation: 1, data: {
+      type: 'rx', time: '12:00:00.000', hex: '00 01 00 00 00 06 05 03 00 0A 00 01', note: '', status: '', peer: '127.0.0.1:51000'
+    } })
+    window.__pushNotice({ type: 'event', session: 's1', generation: 1, data: {
+      type: 'tx', time: '12:00:00.010', hex: '00 01 00 00 00 05 05 03 02 12 34', note: '', status: 'sent', peer: '127.0.0.1:51000'
+    } })
+  })
+  await page.click('#transactions')
+  await page.waitForSelector('.transaction')
+  await page.click('.transaction')
+  assert.deepEqual((await page.locator('.wire .kind').allInnerTexts()).map(text => text.trim()), ['请求', '响应'])
+  await page.locator('.wire').first().click({ button: 'right' })
+  await page.waitForTimeout(60)
+  assert.equal(await page.locator('#savePacket:popover-open').count(), 0)
+
   await page.selectOption('#responseMode', 'Delay')
   await page.waitForSelector('#responseDelay')
   await page.fill('#responseDelay', '250')

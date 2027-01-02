@@ -16,7 +16,7 @@ let saveOrigin: HTMLElement | null = null
 let saveChosen = false
 function showSaveMenu(e: MouseEvent) {
   const target = (e.target as Element).closest<HTMLElement>('[data-row],[data-round]')
-  if (!target || state.comparing || !saveMenu.value) return
+  if (!target || state.comparing || !saveMenu.value || isSlave(s)) return
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed && target.contains(selection.anchorNode)) return
   const index = target.dataset.row !== undefined ? Number(target.dataset.row) :
