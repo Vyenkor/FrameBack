@@ -34,6 +34,7 @@ public sealed class Link : IAsyncDisposable
     private readonly Task reading;
     private readonly Lazy<Task> disposal;
     private readonly TimeSpan rtuIdleTimeout;
+    private readonly TimeSpan rtuResponseGap;
     private readonly object peersGate = new();
     private readonly List<ServerPeer> peers = [];
     private int peerSeq;
@@ -93,11 +94,13 @@ public sealed class Link : IAsyncDisposable
             throw new OperationCanceledException("已取消连接", cancellationToken);
         }
         return new Link(wire, endpoint.Protocol == "TCP", publish, replyTimeoutMs, slaveDevice, onSlaveChanged,
-            endpoint.Protocol == "RTU" ? RtuIdleTimeoutMs(endpoint) : 20);
+            endpoint.Protocol == "RTU" ? RtuIdleTimeoutMs(endpoint) : 20,
+            endpoint.Protocol == "RTU" ? RtuInterframeDelayMs(endpoint) : 0);
     }
 
     internal Link(IWire wire, bool tcp, Action<LinkEvent> publish, int replyTimeoutMs,
-        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null, int rtuIdleTimeoutMs = 20)
+        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null, int rtuIdleTimeoutMs = 20,
+        double rtuResponseGapMs = 1.75)
     {
         this.wire = wire;
         this.tcp = tcp;
@@ -108,6 +111,7 @@ public sealed class Link : IAsyncDisposable
         replies = new(tcp);
         disposal = new(CloseAsync);
         rtuIdleTimeout = TimeSpan.FromMilliseconds(rtuIdleTimeoutMs);
+        rtuResponseGap = TimeSpan.FromMilliseconds(rtuResponseGapMs);
         reading = Task.Run(ReadLoopAsync);
     }
 
@@ -498,12 +502,17 @@ public sealed class Link : IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    private static int RtuIdleTimeoutMs(Endpoint endpoint)
+    private static double RtuInterframeDelayMs(Endpoint endpoint)
     {
+        if (endpoint.Speed > 19200) return 1.75;
         var parityBits = endpoint.Parity == "无" ? 0 : 1;
         var characterBits = 1 + endpoint.Bits + parityBits + endpoint.Stop;
-        var gapMs = 3.5 * characterBits * 1000.0 / Math.Max(1, endpoint.Speed);
-        return Math.Max(20, (int)Math.Ceiling(gapMs));
+        return 3.5 * characterBits * 1000.0 / Math.Max(1, endpoint.Speed);
+    }
+
+    private static int RtuIdleTimeoutMs(Endpoint endpoint)
+    {
+        return Math.Max(20, (int)Math.Ceiling(RtuInterframeDelayMs(endpoint)));
     }
 
     private async Task ReadLoopAsync()
@@ -630,7 +639,13 @@ public sealed class Link : IAsyncDisposable
 
         if (changed is not null) onSlaveChanged?.Invoke(changed);
         if (response is null) return;
-        if (responseDelay > 0) await Task.Delay(responseDelay, stop.Token).ConfigureAwait(false);
+        var turnaround = rtuResponseGap + TimeSpan.FromMilliseconds(responseDelay);
+        try
+        {
+            if (turnaround > TimeSpan.Zero) await Task.Delay(turnaround, stop.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        if (stop.IsCancellationRequested) return;
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));

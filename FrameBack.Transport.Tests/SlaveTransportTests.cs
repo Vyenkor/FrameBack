@@ -132,6 +132,41 @@ public sealed class SlaveTransportTests
     }
 
     [Fact]
+    public async Task TcpSlavePublishesInterleavedMultiMasterEventsInWireOrder()
+    {
+        var port = FindFreePort();
+        var slave = new SlaveDevice(new SlaveConfig(UnitId: 1,
+            Response: new SlaveResponseSettings(Mode: SlaveResponseMode.Delay, DelayMilliseconds: 150)));
+        var events = Channel.CreateUnbounded<LinkEvent>();
+        var ep = new Endpoint("TCP", "", 0, "", 9600, 8, "无", 1, Role: "slave", LocalIp: "127.0.0.1", LocalPort: port);
+        await using var link = await Link.OpenAsync(ep, e => events.Writer.TryWrite(e), default,
+            slave: slave, onSlaveChanged: null);
+
+        using var master1 = new TcpClient();
+        using var master2 = new TcpClient();
+        await master1.ConnectAsync(IPAddress.Loopback, port);
+        await master2.ConnectAsync(IPAddress.Loopback, port);
+        byte[] request1 = [0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x00, 0x00, 0x01];
+        byte[] request2 = [0x00, 0x02, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x00, 0x00, 0x01];
+        await master1.GetStream().WriteAsync(request1);
+        await master2.GetStream().WriteAsync(request2);
+
+        var seen = new List<LinkEvent>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        while (seen.Count(e => e.Type == "tx") < 2)
+        {
+            var e = await events.Reader.ReadAsync(cts.Token);
+            if (e.Type is "rx" or "tx") seen.Add(e);
+        }
+
+        Assert.Equal(["rx", "rx", "tx", "tx"], seen.Select(e => e.Type).ToArray());
+        Assert.Equal(
+            [BitConverter.ToString(request1).Replace('-', ' '), BitConverter.ToString(request2).Replace('-', ' ')],
+            seen.Take(2).Select(e => e.Hex).Order().ToArray());
+        Assert.NotEqual(seen[0].Peer, seen[1].Peer);
+    }
+
+    [Fact]
     public async Task RtuSlaveHandlesFragmentationCrcResyncBroadcastAndExceptions()
     {
         var wire = new MockSerialWire();
@@ -181,6 +216,20 @@ public sealed class SlaveTransportTests
         var replyBadCount = await wire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(RtuFrame(0x02, 0x90, 0x03), replyBadCount);
     }
+    [Fact]
+    public async Task RtuSlaveWaitsInterframeGapBeforeResponding()
+    {
+        var wire = new MockSerialWire();
+        await using var link = new Link(wire, tcp: false, _ => { }, 3000,
+            slave: new SlaveDevice(new SlaveConfig(UnitId: 2)), rtuResponseGapMs: 30);
+
+        var started = Stopwatch.GetTimestamp();
+        wire.Inbound.Writer.TryWrite(RtuFrame(0x02, 0x03, 0x00, 0x00, 0x00, 0x01));
+        await wire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 25,
+            $"response started after {Stopwatch.GetElapsedTime(started).TotalMilliseconds:0.0} ms");
+    }
+
     [Fact]
     public async Task RtuSlaveRecoversAfterBadCrcAndLogsNoiseBytes()
     {
