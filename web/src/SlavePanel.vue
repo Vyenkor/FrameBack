@@ -10,11 +10,11 @@ const emit = defineEmits<{ edited: [], notice: [text: string] }>()
 const s = props.s
 
 type RegFormat = 'U16' | 'I16' | 'HEX'
-const areas: { id: SlaveArea, label: string, bit: boolean, plcBase: number, plcPrefix: string }[] = [
-  { id: 'coils', label: '线圈', bit: true, plcBase: 1, plcPrefix: '0x' },
-  { id: 'discreteInputs', label: '离散输入', bit: true, plcBase: 10001, plcPrefix: '1x' },
-  { id: 'holdingRegisters', label: '保持寄存器', bit: false, plcBase: 40001, plcPrefix: '4x' },
-  { id: 'inputRegisters', label: '输入寄存器', bit: false, plcBase: 30001, plcPrefix: '3x' },
+const areas: { id: SlaveArea, label: string, bit: boolean, plcPrefix: string }[] = [
+  { id: 'coils', label: '线圈', bit: true, plcPrefix: '0x' },
+  { id: 'discreteInputs', label: '离散输入', bit: true, plcPrefix: '1x' },
+  { id: 'holdingRegisters', label: '保持寄存器', bit: false, plcPrefix: '4x' },
+  { id: 'inputRegisters', label: '输入寄存器', bit: false, plcPrefix: '3x' },
 ]
 const responseModes: { id: SlaveResponseMode, label: string }[] = [
   { id: 'Normal', label: '正常' },
@@ -139,7 +139,10 @@ watch([area, format], () => {
 
 function displayAddress(address: number) {
   if (!s.params.slavePlcAddresses) return String(address)
-  return String(activeMeta.value.plcBase + address)
+  return activeMeta.value.plcPrefix[0] + String(address + 1).padStart(4, '0')
+}
+function displayRowIndex(row: SheetRowItem) {
+  return row.offset % rowCount.value + (s.params.slavePlcAddresses ? 1 : 0)
 }
 function displayWindowAddress(address: number) {
   if (!s.params.slavePlcAddresses) return String(address).padStart(5, '0')
@@ -334,7 +337,7 @@ async function reset() {
           <div class="sheetRows">
             <div v-for="row in visibleRows(group.rows)" :key="row.address" class="sheetRow mono" role="row"
               :class="{ masterUpdated: row.changed }" :data-slave-addr="row.address" :style="{ top: row.slot * 25 + 'px' }">
-              <span class="rowIndex" role="rowheader">{{ row.offset }}</span>
+              <span class="rowIndex" role="rowheader">{{ displayRowIndex(row) }}</span>
               <input v-if="!s.params.slaveHideAlias" class="aliasInput" :data-slave-alias="row.address"
                 :aria-label="`地址 ${row.address} Alias`" :value="displayAlias(row.address, row.alias)"
                 autocomplete="off" spellcheck="false" maxlength="60"

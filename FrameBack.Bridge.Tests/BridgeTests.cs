@@ -370,7 +370,8 @@ public sealed class BridgeTests : IAsyncLifetime
             id = 4,
             action = "slaveEdit",
             session = "slv1",
-            edits = new object[] { new { area = "holdingRegisters", address = 0, value = 456 } }
+            edits = new object[] { new { area = "holdingRegisters", address = 0, value = 456 } },
+            persistInitial = true
         });
         Assert.Equal(456, edited.GetProperty("holdingRegisters")[0].GetInt32());
 
@@ -432,9 +433,9 @@ public sealed class BridgeTests : IAsyncLifetime
         Assert.Equal("slv1", pushed.GetProperty("session").GetString());
         Assert.Equal(789, pushed.GetProperty("data").GetProperty("holdingRegisters")[1].GetInt32());
 
-        // Reset restores initial values (123 at 0, 0 at 1)
+        // Reset restores the persisted edit as the current initial value.
         var reset = await Call(new { id = 42, action = "slaveReset", session = "slv1" });
-        Assert.Equal(123, reset.GetProperty("holdingRegisters")[0].GetInt32());
+        Assert.Equal(456, reset.GetProperty("holdingRegisters")[0].GetInt32());
         Assert.Equal(0, reset.GetProperty("holdingRegisters")[1].GetInt32());
 
         await Call(new { id = 43, action = "closeSession", session = "slv1" });

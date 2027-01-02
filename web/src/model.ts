@@ -310,7 +310,7 @@ export class Controller {
 
   async editSlaveValues(s: Session, edits: SlaveCell[], persistInitial = true) {
     if (s.closed || !edits.length) return null
-    const snapshot = await this.call<SlaveSnapshot>('slaveEdit', s.id, { edits })
+    const snapshot = await this.call<SlaveSnapshot>('slaveEdit', s.id, { edits, persistInitial })
     if (!s.closed && snapshot) {
       s.slave = snapshot
       if (persistInitial) {

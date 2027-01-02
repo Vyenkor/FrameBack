@@ -18,7 +18,7 @@ internal sealed record Command(
     string? Kind = null, string? Text = null, FrameFields? Fields = null,
     Endpoint? Endpoint = null, long Version = 0, long Generation = 0,
     bool? Dtr = null, bool? Rts = null, string? Target = null, string[]? TargetIds = null,
-    SlaveConfig? Slave = null, SlaveCell[]? Edits = null);
+    SlaveConfig? Slave = null, SlaveCell[]? Edits = null, bool PersistInitial = false);
 
 internal static class Message
 {

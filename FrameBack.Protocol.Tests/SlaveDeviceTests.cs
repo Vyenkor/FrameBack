@@ -166,6 +166,21 @@ public sealed class SlaveDeviceTests
     }
 
     [Fact]
+    public void PersistentEditsBecomeResetBaseline()
+    {
+        var slave = CreateSample();
+
+        slave.SetValues([new("holdingRegisters", 0, 999)], persistInitial: true);
+        Assert.Equal((ushort)999, slave.Reset().HoldingRegisters[0]);
+
+        slave.SetValues([new("holdingRegisters", 0, 0)], persistInitial: true);
+        Assert.Equal((ushort)0, slave.Reset().HoldingRegisters[0]);
+
+        slave.SetValues([new("holdingRegisters", 1, 777)]);
+        Assert.Equal((ushort)1, slave.Reset().HoldingRegisters[1]);
+    }
+
+    [Fact]
     public void ReturnsStandardExceptionCodesForIllegalFunctionAddressAndValue()
     {
         var slave = CreateSample();

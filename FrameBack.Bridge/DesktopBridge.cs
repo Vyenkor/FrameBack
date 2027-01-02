@@ -175,7 +175,7 @@ public sealed class DesktopBridge : IAsyncDisposable
             case "slaveEdit":
                 if (cmd.Edits is null || cmd.Edits.Length == 0)
                     throw new ArgumentException("请提供要修改的数据项");
-                Reply(cmd, session.Slave.SetValues(cmd.Edits));
+                Reply(cmd, session.Slave.SetValues(cmd.Edits, persistInitial: cmd.PersistInitial));
                 return Task.CompletedTask;
             case "send":
                 if (current?.Link is null || current.Generation != cmd.Generation)

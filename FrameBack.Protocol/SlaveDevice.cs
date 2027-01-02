@@ -51,7 +51,7 @@ public sealed class SlaveDevice
         public bool[] DiscreteInputs { get; }
         public ushort[] HoldingRegisters { get; }
         public ushort[] InputRegisters { get; }
-        public SlaveCell[] InitialValues { get; }
+        public SlaveCell[] InitialValues { get; private set; }
         public SlaveResponseSettings Response { get; private set; }
 
         public SlaveUnit(SlaveConfig config)
@@ -87,6 +87,14 @@ public sealed class SlaveDevice
         {
             foreach (var cell in InitialValues)
                 ApplyCell(cell);
+        }
+
+        public void PersistInitialValue(SlaveCell cell)
+        {
+            var values = InitialValues.ToList();
+            values.RemoveAll(item => item.Area == cell.Area && item.Address == cell.Address);
+            if (cell.Value != 0) values.Add(cell);
+            InitialValues = [.. values];
         }
 
         private (SlaveAreaWindow Window, string Label, bool Bit) CellMeta(string area) => area switch
@@ -243,7 +251,7 @@ public sealed class SlaveDevice
         }
     }
 
-    public SlaveSnapshot SetValues(SlaveCell[] edits, byte? unitId = null)
+    public SlaveSnapshot SetValues(SlaveCell[] edits, byte? unitId = null, bool persistInitial = false)
     {
         ArgumentNullException.ThrowIfNull(edits);
         if (edits.Length == 0)
@@ -257,6 +265,9 @@ public sealed class SlaveDevice
                 unit.ValidateCell(edit);
             foreach (var edit in edits)
                 unit.ApplyCell(edit);
+            if (persistInitial)
+                foreach (var edit in edits)
+                    unit.PersistInitialValue(edit);
             return unit.ToSnapshot();
         }
     }

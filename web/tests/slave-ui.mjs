@@ -140,6 +140,7 @@ try {
   assert.equal(await page.locator('.sheetGroup').count(), 2)
   assert.equal(await page.locator('.sheetGroup').first().locator('.valueHead').innerText(), '00010')
   assert.equal(await page.locator('.sheetRow').first().locator('.rowIndex').innerText(), '0')
+  assert.equal(await page.locator('.sheetGroup').nth(1).locator('.sheetRow').first().locator('.rowIndex').innerText(), '0')
   assert.equal(await page.locator('#slavePanel [data-slave-input="10"]').count(), 1)
   assert.equal(await page.locator('#slavePanel [data-slave-input="19"]').count(), 1)
   assert.equal(await page.locator('#slavePanel [data-slave-input="9"]').count(), 0)
@@ -171,6 +172,8 @@ try {
 
   await page.check('#plcAddresses')
   assert.equal(await page.locator('.sheetGroup').first().locator('.valueHead').innerText(), '4x0010')
+  assert.equal(await page.locator('.sheetGroup').first().locator('.sheetRow').first().locator('.rowIndex').innerText(), '1')
+  assert.equal(await page.locator('.sheetGroup').nth(1).locator('.sheetRow').first().locator('.rowIndex').innerText(), '1')
   await page.check('#addressInCell')
   assert.equal((await page.locator('.sheetRow').first().locator('.valueAddress').innerText()).trim(), '40011 =')
   await page.check('#hideAliasColumns')
@@ -245,6 +248,8 @@ try {
   const largeWindowInputs = await page.locator('#slavePanel [data-slave-input]').count()
   assert.ok(largeWindowInputs > 0 && largeWindowInputs < 200, `virtualized large window rendered ${largeWindowInputs} inputs`)
   assert.equal((await page.locator('.sheetGroup').first().locator('.valueHead').innerText()), '00010')
+  await page.check('#plcAddresses')
+  await page.check('#addressInCell')
   await page.selectOption('#slaveRows', 'fit')
   await page.waitForTimeout(80)
   const fitInputs = await page.locator('#slavePanel [data-slave-input]').count()
@@ -254,6 +259,7 @@ try {
     table.scrollTop = table.scrollHeight
   })
   await page.waitForSelector('#slavePanel [data-slave-input="65535"]', { timeout: 1000 })
+  assert.equal((await page.locator('#slavePanel [data-slave-addr="65535"]').first().locator('.valueAddress').innerText()).trim(), '465536 =')
 
   console.log('slave-ui.mjs: ALL CHECKS PASSED')
 } finally {

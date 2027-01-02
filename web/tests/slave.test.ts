@@ -130,6 +130,7 @@ describe('Modbus TCP/RTU slave mode', () => {
     expect(s.slave?.areas.holdingRegisters).toEqual({ start: 10, quantity: 4 })
 
     await ctl.editSlaveValues(s, [{ area: 'holdingRegisters', address: 12, value: 1234 }], true)
+    expect(calls[3].extra?.persistInitial).toBe(true)
     expect(s.slave?.holdingRegisters[2]).toBe(1234)
     expect(s.params.slaveInitialValues).toEqual([{ area: 'holdingRegisters', address: 12, value: 1234 }])
 
