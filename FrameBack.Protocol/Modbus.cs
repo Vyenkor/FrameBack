@@ -123,7 +123,7 @@ public static class Modbus
 
         var isTcp = protocol == "TCP";
         if (!TryNumber(isTcp ? fields.Unit : fields.Station, out var unit, 0, isTcp ? 255 : 247))
-            return Invalid("", 0, isTcp ? "单元标识范围为 0 至 255" : "站号范围为 1 至 247", isTcp ? "unit" : "station");
+            return Invalid("", 0, isTcp ? "站号范围为 0 至 255" : "站号范围为 1 至 247", isTcp ? "unit" : "station");
         if (!isTcp && unit == 0)
             return Invalid("", 0, "站号范围为 1 至 247", "station");
         if (!int.TryParse(fields.Fn, NumberStyles.None, CultureInfo.InvariantCulture, out var function) || function is < 1 or > 6)
@@ -141,7 +141,7 @@ public static class Modbus
         else if (function == 5)
         {
             if (fields.Coil is not ("0" or "1"))
-                return Invalid("", 0, "请选择开或关", "coil");
+                return Invalid("", 0, "请选择 0 关或 1 开", "coil");
             argument = fields.Coil == "1" ? 0xFF00 : 0;
         }
         else if (!TryNumber(fields.Value, out argument, 0, 65535))
@@ -213,7 +213,7 @@ public static class Modbus
         var address = ReadWord(bytes, offset + 2);
         var argument = ReadWord(bytes, offset + 4);
         if (function == 5 && argument is not (0 or 0xFF00))
-            return Invalid(Format(bytes), bytes.Length, "线圈值应为 FF 00（开）或 00 00（关）", "coil");
+            return Invalid(Format(bytes), bytes.Length, "线圈值应为 FF 00（1 开）或 00 00（0 关）", "coil");
         var fields = new FrameFields(
             isTcp ? unit.ToString(CultureInfo.InvariantCulture) : "",
             isTcp ? "" : unit.ToString(CultureInfo.InvariantCulture),

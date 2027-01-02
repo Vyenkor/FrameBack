@@ -244,18 +244,18 @@ public sealed class Link : IAsyncDisposable
                         var confirmedIds = targetIds.ToHashSet(StringComparer.Ordinal);
                         if (confirmedIds.Count != targetIds.Length || confirmedIds.Count != peers.Count ||
                             peers.Any(p => !confirmedIds.Contains(p.Id)))
-                            throw new InvalidOperationException("客户端已变更，请重新确认");
+                            throw new InvalidOperationException("主站已变更，请重新确认");
                     }
-                    if (peers.Count == 0) throw new InvalidOperationException("暂无已连接的客户端");
+                    if (peers.Count == 0) throw new InvalidOperationException("暂无已连接的主站");
                     targets = [.. peers];
                 }
                 else if (!string.IsNullOrEmpty(target))
                 {
                     var match = peers.Find(p => p.Id == target);
-                    if (match is null) throw new InvalidOperationException("目标客户端已断开");
+                    if (match is null) throw new InvalidOperationException("目标主站已断开");
                     targets = [match];
                 }
-                else throw new InvalidOperationException("请选择客户端");
+                else throw new InvalidOperationException("请选择主站");
             }
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, cancellationToken);
@@ -315,7 +315,7 @@ public sealed class Link : IAsyncDisposable
             {
                 var socket = await listener!.AcceptSocketAsync(stop.Token).ConfigureAwait(false);
                 socket.NoDelay = true;
-                var address = socket.RemoteEndPoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "未知客户端";
+                var address = socket.RemoteEndPoint is IPEndPoint ep ? $"{ep.Address}:{ep.Port}" : "未知主站";
                 var peer = new ServerPeer("c" + Interlocked.Increment(ref peerSeq), address, socket);
                 PeerInfo[] list;
                 lock (peersGate)
