@@ -179,6 +179,8 @@ public sealed class SlaveDevice
     private static void ValidateResponse(SlaveResponseSettings? response)
     {
         if (response is null) return;
+        if (!Enum.IsDefined(response.Mode))
+            throw new ArgumentException("无效的响应故障模式");
         if (response.DelayMilliseconds is < 0 or > 10000)
             throw new ArgumentException("延迟回复范围为 0 至 10000 毫秒");
     }

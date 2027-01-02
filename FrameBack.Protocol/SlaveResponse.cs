@@ -2,7 +2,12 @@ using System.Text.Json.Serialization;
 
 namespace FrameBack.Protocol;
 
-[JsonConverter(typeof(JsonStringEnumConverter<SlaveResponseMode>))]
+public sealed class StrictSlaveResponseModeConverter : JsonStringEnumConverter<SlaveResponseMode>
+{
+    public StrictSlaveResponseModeConverter() : base(namingPolicy: null, allowIntegerValues: false) { }
+}
+
+[JsonConverter(typeof(StrictSlaveResponseModeConverter))]
 public enum SlaveResponseMode
 {
     Normal,

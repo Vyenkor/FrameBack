@@ -57,6 +57,27 @@ public sealed class SlaveTransportTests
         public void Dispose() { }
     }
 
+    private sealed class PartialThenFailingSerialWire : IWire
+    {
+        public readonly Channel<byte[]> Inbound = Channel.CreateUnbounded<byte[]>();
+        private int writes;
+
+        public async ValueTask<int> ReadAsync(byte[] buffer, CancellationToken token)
+        {
+            var chunk = await Inbound.Reader.ReadAsync(token);
+            chunk.CopyTo(buffer, 0);
+            return chunk.Length;
+        }
+
+        public ValueTask<int> WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken token)
+        {
+            if (Interlocked.Increment(ref writes) == 1) return new(Math.Min(2, bytes.Length));
+            throw new IOException("simulated serial write failure");
+        }
+
+        public void Dispose() { }
+    }
+
     [Fact]
     public async Task TcpSlaveHandlesPartialStickyAndMultiClientFrames()
     {
@@ -153,7 +174,37 @@ public sealed class SlaveTransportTests
         wire.Inbound.Writer.TryWrite(illegalFn);
         var replyErr = await wire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(RtuFrame(0x02, 0x87, 0x01), replyErr);
+
+        // 5. Complete malformed FC16 frame with byteCount 0 -> exception 03
+        var badByteCount = RtuFrame(0x02, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00);
+        wire.Inbound.Writer.TryWrite(badByteCount);
+        var replyBadCount = await wire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(RtuFrame(0x02, 0x90, 0x03), replyBadCount);
     }
+    [Fact]
+    public async Task RtuSlaveLogsPartialResponseWriteFailure()
+    {
+        var wire = new PartialThenFailingSerialWire();
+        var events = Channel.CreateUnbounded<LinkEvent>();
+        await using var link = new Link(wire, tcp: false, e => events.Writer.TryWrite(e), 3000,
+            slave: new SlaveDevice(new SlaveConfig(UnitId: 2)));
+
+        wire.Inbound.Writer.TryWrite(RtuFrame(0x02, 0x03, 0x00, 0x00, 0x00, 0x01));
+        var rx = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        var partialTx = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        var failed = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        var closed = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal("rx", rx.Type);
+        Assert.Equal("tx", partialTx.Type);
+        Assert.Equal("02 03", partialTx.Hex);
+        Assert.Equal("", partialTx.Status);
+        Assert.Equal("failed", failed.Type);
+        Assert.Equal("failed", failed.Status);
+        Assert.Contains("已发送 2 字节", failed.Note);
+        Assert.Equal("closed", closed.Type);
+    }
+
     [Fact]
     public async Task RtuSlaveAppliesSilentDelayAndFixedBusyUnderFragmentedInput()
     {

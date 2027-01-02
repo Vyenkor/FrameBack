@@ -430,11 +430,29 @@ public sealed class Link : IAsyncDisposable
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var confirmed = 0;
-        while (confirmed < response.Length)
+        try
         {
-            var n = await peer.Socket.SendAsync(response.AsMemory(confirmed), SocketFlags.None, deadline.Token).ConfigureAwait(false);
-            if (n <= 0) throw new IOException("写入中断");
-            confirmed += n;
+            while (confirmed < response.Length)
+            {
+                var n = await peer.Socket.SendAsync(response.AsMemory(confirmed), SocketFlags.None, deadline.Token).ConfigureAwait(false);
+                if (n <= 0) throw new IOException("写入中断");
+                confirmed += n;
+            }
+        }
+        catch (Exception ex) when (NetworkError(ex))
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!stop.IsCancellationRequested)
+                {
+                    if (confirmed > 0) Emit("tx", response.AsSpan(0, confirmed), peer: peer.Address);
+                    var reason = ex is OperationCanceledException or TimeoutException ? "写入超时" : "连接中断";
+                    Emit("failed", note: $"从站响应{reason}，已发送 {confirmed} 字节", status: "failed", peer: peer.Address);
+                }
+            }
+            finally { gate.Release(); }
+            throw;
         }
 
         await gate.WaitAsync().ConfigureAwait(false);
@@ -563,11 +581,29 @@ public sealed class Link : IAsyncDisposable
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var confirmed = 0;
-        while (confirmed < response.Length)
+        try
         {
-            var n = await wire!.WriteAsync(response.AsMemory(confirmed), deadline.Token).ConfigureAwait(false);
-            if (n <= 0) throw new IOException("写入中断");
-            confirmed += n;
+            while (confirmed < response.Length)
+            {
+                var n = await wire!.WriteAsync(response.AsMemory(confirmed), deadline.Token).ConfigureAwait(false);
+                if (n <= 0) throw new IOException("写入中断");
+                confirmed += n;
+            }
+        }
+        catch (Exception ex) when (NetworkError(ex))
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!stop.IsCancellationRequested)
+                {
+                    if (confirmed > 0) Emit("tx", response.AsSpan(0, confirmed));
+                    var reason = ex is OperationCanceledException or TimeoutException ? "写入超时" : "串口写入中断";
+                    Emit("failed", note: $"从站响应{reason}，已发送 {confirmed} 字节", status: "failed");
+                }
+            }
+            finally { gate.Release(); }
+            throw;
         }
 
         await gate.WaitAsync().ConfigureAwait(false);

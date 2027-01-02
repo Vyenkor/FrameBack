@@ -320,6 +320,8 @@ public sealed class SlaveResponseTests
                 new SlaveAreaWindow(-1, 1), new SlaveAreaWindow(), new SlaveAreaWindow(), new SlaveAreaWindow()))));
         Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
             Response: new SlaveResponseSettings(DelayMilliseconds: 10001))));
+        Assert.Throws<ArgumentException>(() => new SlaveDevice(new SlaveConfig(
+            Response: new SlaveResponseSettings(Mode: (SlaveResponseMode)99))));
         var maxWindow = new SlaveDevice(new SlaveConfig(Areas: new SlaveAreaWindows(
             new SlaveAreaWindow(0, 65536), new SlaveAreaWindow(), new SlaveAreaWindow(), new SlaveAreaWindow())));
         Assert.Equal(65536, maxWindow.Snapshot().Coils.Length);

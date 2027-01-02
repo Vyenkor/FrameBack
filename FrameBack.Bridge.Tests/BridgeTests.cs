@@ -499,7 +499,10 @@ public sealed class BridgeTests : IAsyncLifetime
         const string badResponse = """{"id":5,"action":"slaveConfig","session":"pol1","slave":{"unitId":4,"areas":{"coils":{"start":0,"quantity":1}},"response":{"mode":"Busy","delayMilliseconds":0,"writeProtect":true}}}""";
         await _bridge.DispatchAsync(Origin.Page, badResponse);
         Assert.False(_responses.ContainsKey(5));
-        await Call(new { id = 6, action = "closeSession", session = "pol1" });
+        const string numericResponse = """{"id":6,"action":"slaveConfig","session":"pol1","slave":{"unitId":4,"areas":{"coils":{"start":0,"quantity":1}},"response":{"mode":1,"delayMilliseconds":0}}}""";
+        await _bridge.DispatchAsync(Origin.Page, numericResponse);
+        Assert.False(_responses.ContainsKey(6));
+        await Call(new { id = 7, action = "closeSession", session = "pol1" });
     }
 
 }

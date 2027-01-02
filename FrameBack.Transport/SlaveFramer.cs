@@ -156,7 +156,7 @@ internal sealed class RtuSlaveFramer
         {
             if (span.Length < 7) return -1;
             var byteCount = span[6];
-            if (byteCount is < 1 or > 247) return -2;
+            if (byteCount > 247) return -2;
             return 9 + byteCount;
         }
         return 0;
