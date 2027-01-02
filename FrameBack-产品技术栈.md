@@ -8,7 +8,7 @@ FrameBack 使用 **C# 和 .NET 10 负责通讯，WebView2 承载 Vue 3 界面，
 
 功能范围以 [MVP 产品设计](./FrameBack-MVP产品设计.md) 为准。视觉、用语和动效以 [DESIGN.md](./DESIGN.md) 为准。`FrameBack-Graphite.html` 固定在 `806fa0d`，保留`FrameBack.html`供回归检查。工程结构、构建命令及通讯验证见 [开发与验证说明](./DEVELOPMENT.md)。
 
-V0.3.1 沿用 V0.3.0 的桌面架构。TCP 从站在写出前按主站连接标识核对接收方，广播时核对确认过的主站列表。
+V0.3.1 沿用 V0.3.0 的桌面架构。TCP 从站按主站请求所在的连接生成并写回响应，避免多个主站同时连入时串线。
 
 ## 1. 技术选型
 
