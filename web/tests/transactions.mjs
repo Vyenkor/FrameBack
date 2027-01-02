@@ -106,6 +106,7 @@ try {
   await capture(p,'transaction-header')
   await p.click('[data-round="1"]')
   await p.selectOption('.registers select','I16')
+  assert.equal(await p.locator('.registers select option:checked').innerText(),'有符号 (I16)')
   assert.deepEqual(await p.locator('.regCard b').allInnerTexts(),['-1','1'])
   for (const q of ['#preview','.wire code','.regCard']) {
     assert.equal(await p.locator(q).first().evaluate(el=>getComputedStyle(el).userSelect),'text')

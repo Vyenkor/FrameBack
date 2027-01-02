@@ -397,7 +397,7 @@ public class TransportTests
         var confirmedIds = new[] { p1.Id, p2.Id };
         var changed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             server.SendAsync([0x77], false, default, false, "all", [p1.Id]));
-        Assert.Equal("客户端已变更，请重新确认", changed.Message);
+        Assert.Equal("主站已变更，请重新确认", changed.Message);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             server.SendAsync([0x77], false, default, false, "all", [p1.Id, p1.Id]));
         Assert.False(c1.GetStream().DataAvailable);
@@ -440,7 +440,7 @@ public class TransportTests
         Assert.Equal(p2.Id, peersAfter.Peers![0].Id);
         changed = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             server.SendAsync([0x77], false, default, false, "all", confirmedIds));
-        Assert.Equal("客户端已变更，请重新确认", changed.Message);
+        Assert.Equal("主站已变更，请重新确认", changed.Message);
         Assert.False(c2.GetStream().DataAvailable);
         await c2.GetStream().WriteAsync(new byte[] { 0x01, 0x02 });
         var rx2 = await Next("rx");

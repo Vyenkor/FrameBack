@@ -132,11 +132,11 @@ const fields = computed<Field[]>(() => {
     if ((index >= 4) === s.write) codes.push([String(index + 1), '0' + (index + 1) + ' ' + title])
   })
   return [
-    s.protocol === 'TCP' ? ['unit', '单元标识', 80] : ['station', '站号', 70],
+    s.protocol === 'TCP' ? ['unit', '站号', 70] : ['station', '站号', 70],
     ['fn', '功能码', 166, codes],
     ['addr', s.write ? '地址' : '起始地址', 152],
     !s.write ? ['qty', '数量', 104] : form.value.fn === '5'
-      ? ['coil', '线圈状态', 104, [['', '请选择'], ['1', '开'], ['0', '关']]]
+      ? ['coil', '线圈状态', 104, [['', '请选择'], ['1', '1 开'], ['0', '0 关']]]
       : ['value', '寄存器值', 104],
   ]
 })
@@ -274,11 +274,11 @@ function send() {
       </div>
       <div class="tools">
         <select v-if="isServer(s) && s.generation" id="peerTarget" v-model="s.targetPeer"
-          :disabled="pending || !s.peers.length" aria-label="发送目标客户端" data-tip="选择发送目标客户端">
-          <option v-if="!s.peers.length" value="">等待客户端连接</option>
-          <option v-else-if="!s.targetPeer" value="" disabled>请选择客户端</option>
+          :disabled="pending || !s.peers.length" aria-label="发送目标主站" data-tip="选择发送目标主站">
+          <option v-if="!s.peers.length" value="">等待主站连接</option>
+          <option v-else-if="!s.targetPeer" value="" disabled>请选择主站</option>
           <option v-for="peer in s.peers" :key="peer.id" :value="peer.id">{{ peer.address }}</option>
-          <option v-if="s.peers.length > 1 || s.targetPeer === 'all'" value="all">全部客户端（{{ s.peers.length }}）</option>
+          <option v-if="s.peers.length > 1 || s.targetPeer === 'all'" value="all">全部主站（{{ s.peers.length }}）</option>
         </select>
         <button v-if="!s.assisted" id="convert" class="lite" :disabled="pending"
           :aria-label="'发送格式：' + s.sendFormat + '，切换为 ' + nextFormat(s.sendFormat)"

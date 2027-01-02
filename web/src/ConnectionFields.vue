@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Protocol, Connection, ConnectionKey, TcpRole } from './model'
+import type { Protocol, Connection, SessionRole } from './model'
 
 const props = withDefaults(defineProps<{
   protocol: Protocol, model: Connection, ports: string[], localIps?: string[], prefix?: string, locked?: boolean, invalid?: string
 }>(), { localIps: () => ['127.0.0.1'], prefix: '', locked: false })
 const emit = defineEmits<{ change: [], refresh: [] }>()
-type TextKey = Exclude<ConnectionKey, 'dtr' | 'rts' | 'role'>
+type TextKey = Exclude<{ [K in keyof Connection]: Connection[K] extends string ? K : never }[keyof Connection], 'role'>
 type Field = { key: TextKey, title: string, width: number, list?: { value: string, label: string }[], placeholder?: string }
+const slaveMode = computed(() => props.model.role === 'slave' || props.model.role === 'server')
 const fields = computed<Field[]>(() => {
   if (props.protocol === 'TCP') {
     const ips = [...props.localIps]
     const selectedIp = props.model.localIp
     if (selectedIp && !ips.includes(selectedIp)) ips.unshift(selectedIp)
-    if (props.model.role === 'server') {
+    if (slaveMode.value) {
       return [
         { key: 'localIp', title: '本地 IP', width: 140, list: [{ value: '', label: '0.0.0.0（全部网卡）' }, ...ips.map(v => ({ value: v, label: v }))] },
         { key: 'localPort', title: '本地端口', width: 84, placeholder: '502' },
@@ -37,10 +38,29 @@ const fields = computed<Field[]>(() => {
     { key: 'stop', title: '停止位', width: 68, list: [1, 2].map(v => ({ value: String(v), label: String(v) })) },
   ]
 })
-function setRole(role: TcpRole) {
+const slaveFields: { key: TextKey, title: string, placeholder: string }[] = [
+  { key: 'slaveUnitId', title: '站号', placeholder: '1' },
+  { key: 'slaveCoilsStart', title: '线圈协议起始', placeholder: '0' },
+  { key: 'slaveCoilsQuantity', title: '线圈数量', placeholder: '100' },
+  { key: 'slaveDiscreteInputsStart', title: '离散输入协议起始', placeholder: '0' },
+  { key: 'slaveDiscreteInputsQuantity', title: '离散输入数量', placeholder: '100' },
+  { key: 'slaveHoldingRegistersStart', title: '保持寄存器协议起始', placeholder: '0' },
+  { key: 'slaveHoldingRegistersQuantity', title: '保持寄存器数量', placeholder: '100' },
+  { key: 'slaveInputRegistersStart', title: '输入寄存器协议起始', placeholder: '0' },
+  { key: 'slaveInputRegistersQuantity', title: '输入寄存器数量', placeholder: '100' },
+]
+const localPortMemory = new WeakMap<Connection, Partial<Record<SessionRole, string>>>()
+function setRole(role: SessionRole) {
   if (props.locked || props.model.role === role) return
+  if (props.protocol === 'TCP') {
+    const currentRole = slaveMode.value ? 'slave' : 'client'
+    const memory = localPortMemory.get(props.model) ?? {}
+    memory[currentRole] = props.model.localPort
+    memory[role] ??= role === 'slave' ? props.model.port || '502' : ''
+    props.model.localPort = memory[role]!
+    localPortMemory.set(props.model, memory)
+  }
   props.model.role = role
-  if (role === 'server' && !props.model.localPort.trim()) props.model.localPort = props.model.port || '502'
   emit('change')
 }
 function update(name: TextKey, event: Event) {
@@ -55,11 +75,11 @@ function toggle(name: 'dtr' | 'rts', event: Event) {
 
 <template>
   <div class="fields" :class="{ tcpFields: protocol === 'TCP' }">
-    <div v-if="protocol === 'TCP'" class="tcpRole segment" role="group" aria-label="TCP 模式">
-      <button type="button" :data-role="'client'" :aria-pressed="model.role !== 'server'"
-        :class="{ chosen: model.role !== 'server' }" :disabled="locked" @click="setRole('client')">客户端（连接远端）</button>
-      <button type="button" :data-role="'server'" :aria-pressed="model.role === 'server'"
-        :class="{ chosen: model.role === 'server' }" :disabled="locked" @click="setRole('server')">服务端（本地监听）</button>
+    <div class="tcpRole segment" role="group" :aria-label="protocol + ' 模式'">
+      <button type="button" data-role="client" :aria-pressed="!slaveMode"
+        :class="{ chosen: !slaveMode }" :disabled="locked" @click="setRole('client')">{{ protocol }} 主站</button>
+      <button type="button" data-role="slave" :aria-pressed="slaveMode"
+        :class="{ chosen: slaveMode }" :disabled="locked" @click="setRole('slave')">{{ protocol }} 从站</button>
     </div>
     <label v-for="field in fields" :key="field.key" :style="{ '--w': field.width + 'px' }">{{ field.title }}
       <select v-if="field.list" :id="prefix + field.key" :value="model[field.key]" :disabled="locked"
@@ -76,6 +96,12 @@ function toggle(name: 'dtr' | 'rts', event: Event) {
         @change="toggle('dtr', $event)">DTR</label>
       <label class="signalFlag"><input type="checkbox" :id="prefix + 'rts'" :checked="model.rts" :disabled="locked"
         @change="toggle('rts', $event)">RTS</label>
+    </div>
+    <div v-if="slaveMode" class="slaveConfigGrid">
+      <label v-for="field in slaveFields" :key="field.key">{{ field.title }}
+        <input :id="prefix + field.key" :value="model[field.key]" :placeholder="field.placeholder" autocomplete="off"
+          :disabled="locked" :aria-invalid="invalid === field.key || undefined" @input="update(field.key, $event)">
+      </label>
     </div>
     <slot />
   </div>

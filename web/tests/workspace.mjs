@@ -361,7 +361,7 @@ try {
   await p.check('#autoConnect')
   await p.keyboard.press('Escape')
   checks.push('设置中「创建会话时自动连接」可开关，新建与历史重开均遵循该设置且重启后保持生效')
-  // Verify TCP Server (local listener) mode with a real TCP client peer and bidirectional local/remote display.
+  // Verify TCP slave mode with a real TCP master peer and automatic Modbus response.
   const probe = net.createServer()
   probe.listen(0, '127.0.0.1')
   await once(probe, 'listening')
@@ -369,28 +369,29 @@ try {
   probe.close()
   await click('#add')
   await click('[data-protocol=TCP]')
-  await click('[data-role=server]')
+  await click('[data-role=slave]')
   await p.selectOption('#new-localIp', '127.0.0.1')
   await p.fill('#new-localPort', String(serverPort))
   await click('#confirm')
   await p.waitForSelector('#setup', { state: 'hidden' })
+  await p.waitForSelector('#slavePanel')
   await p.getByRole('button', { name: '停止监听', exact: true }).waitFor()
+  assert.equal(await p.locator('#peerTarget').count(), 0)
+  assert.equal(await p.locator('#raw').count(), 0)
   const remoteClient = net.connect({ host: '127.0.0.1', port: serverPort })
   try {
     await once(remoteClient, 'connect')
-    await p.waitForSelector('#peerTarget option:not([value=""])', { state: 'attached' })
-    remoteClient.write(Buffer.from([0x41, 0x54]))
-    await p.waitForFunction(() => document.querySelector('#records .bytes')?.textContent?.includes('41 54'))
-    await p.fill('#raw', '4F 4B')
+    const write = '000100000006010600100002'
     const clientGot = once(remoteClient, 'data')
-    await p.click('#send')
+    remoteClient.write(Buffer.from(write, 'hex'))
     const [replyBuf] = await clientGot
-    assert.equal(replyBuf.toString('hex'), '4f4b')
+    assert.equal(replyBuf.toString('hex'), write)
+    await p.waitForFunction(() => document.querySelector('[data-slave-input="16"]')?.value === '2')
     await click('#editLink')
     assert.match(await p.locator('#linkCard .endpointPair').innerText(), new RegExp('127\\.0\\.0\\.1:' + serverPort))
     await p.keyboard.press('Escape')
   } finally { remoteClient.destroy() }
-  checks.push('TCP 服务端本地监听、远端客户端接入、目标选择及双向真机字节收发')
+  checks.push('TCP 从站本地监听、远端主站接入、自动 Modbus 应答及表格实时更新')
   await fs.writeFile(path.join(evidence,'workspace.json'),JSON.stringify({checks,errors:app.errors},null,2))
   console.log('Workspace checks passed',checks.length)
 } catch (error) {

@@ -8,6 +8,7 @@ import './message-tools.css'
 import './session-actions.css'
 import './library.css'
 import './connection.css'
+import './slave.css'
 import mark from '../../assets/FrameBack.svg'
 
 const icon = document.createElement('link')

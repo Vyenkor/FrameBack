@@ -385,7 +385,7 @@ const sendPacketTip = computed(() => {
 const staleReason = computed(() => {
   if (!s.generation) return s.protocol === 'TCP' ? '设备已断开连接，请重新连接后再发送' : '串口已关闭，请重新打开串口后再发送'
   if (locked(s)) return running(s) ? '定时发送中，无法插入发送' : '等待回复，请稍后再试'
-  if (!stillSelected(s, pending.value?.saved)) return '客户端已变更，请重新确认'
+  if (!stillSelected(s, pending.value?.saved)) return '主站已变更，请重新确认'
   return '连接已变更，请重新确认'
 })
 function confirm(p: Packet) {

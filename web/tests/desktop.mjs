@@ -256,7 +256,10 @@ async function run() {
     await p.selectOption('#fn', String(fn))
     await p.fill('#unit', '1')
     await p.fill('#addr', '0')
-    if (fn === 5) await p.selectOption('#coil', '1')
+    if (fn === 5) {
+      await p.selectOption('#coil', '1')
+      assert.equal(await p.locator('#coil option:checked').innerText(), '1 开')
+    }
     if (fn === 6) await p.fill('#value', '99')
     if (fn < 5) await p.fill('#qty', '2')
     await ready()

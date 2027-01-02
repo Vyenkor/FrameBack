@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { type Connection, type Issue, type Controller, describe, newSession, parameters, validate } from './model'
+import { type Connection, type Issue, type Controller, describe, isSlave, newSession, parameters, validate } from './model'
 import type { SavedSession } from './history'
 import { newTerminal } from './terminal'
 import { glyph, isProtocol, modes, type Mode, type WorkSession } from './workspace'
@@ -115,7 +115,9 @@ async function create() {
     let session: WorkSession
     if (isProtocol(protocol)) {
       await props.controller.call('create', id, { protocol })
-      session = newSession(id, protocol, draft.value)
+      const device = newSession(id, protocol, draft.value)
+      if (isSlave(device)) await props.controller.syncSlaveConfig(device)
+      session = device
     } else {
       const path = await props.controller.call<string>('create', id, { protocol, text: cwd.value.trim() })
       session = newTerminal(id, protocol, path, nextNumber(protocol))
@@ -147,7 +149,9 @@ async function restore(saved: SavedSession) {
       if (saved.mode === 'RTU') await props.refresh()
       const {mode, opened, ...fields} = saved
       await props.controller.call('create', id, { protocol })
-      emit('created', newSession(id,mode,{ ...parameters(),...fields }), true)
+      const device = newSession(id, mode, { ...parameters(), ...fields })
+      if (isSlave(device)) await props.controller.syncSlaveConfig(device)
+      emit('created', device, true)
     }
   } catch (e) {
     creating.value = false

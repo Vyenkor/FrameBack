@@ -17,7 +17,8 @@ internal sealed record Command(
     long Id, string Action, string Session = "", string? Protocol = null,
     string? Kind = null, string? Text = null, FrameFields? Fields = null,
     Endpoint? Endpoint = null, long Version = 0, long Generation = 0,
-    bool? Dtr = null, bool? Rts = null, string? Target = null, string[]? TargetIds = null);
+    bool? Dtr = null, bool? Rts = null, string? Target = null, string[]? TargetIds = null,
+    SlaveConfig? Slave = null, SlaveCell[]? Edits = null, bool PersistInitial = false);
 
 internal static class Message
 {
@@ -41,4 +42,7 @@ internal static class Message
 
     internal static string Terminal(string session, TerminalEvent data)
         => JsonSerializer.Serialize(new { type = "terminal", session, data }, Options);
+
+    internal static string Slave(string session, SlaveSnapshot data)
+        => JsonSerializer.Serialize(new { type = "slave", session, data }, Options);
 }

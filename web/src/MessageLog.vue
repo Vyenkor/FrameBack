@@ -2,9 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { LinkEvent } from './bridge'
 import { bytesToHex, decodeFormat, formatHexAs, nextFormat } from './conversion'
-import type { Session } from './model'
+import { isSlave, type Session } from './model'
 import { hideHint } from './ui'
-import { getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
+import { getMessageTableState, matchesMessage, matchesRound, orderedRawRows, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
 import Icon from './Icon.vue'
 
@@ -16,7 +16,7 @@ let saveOrigin: HTMLElement | null = null
 let saveChosen = false
 function showSaveMenu(e: MouseEvent) {
   const target = (e.target as Element).closest<HTMLElement>('[data-row],[data-round]')
-  if (!target || state.comparing || !saveMenu.value) return
+  if (!target || state.comparing || !saveMenu.value || isSlave(s)) return
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed && target.contains(selection.anchorNode)) return
   const index = target.dataset.row !== undefined ? Number(target.dataset.row) :
@@ -67,10 +67,12 @@ const volume = computed(()=>s.rows.reduce((a,r)=>{
   if (r.type==='tx'||r.type==='rx') a[r.type]+=size(r)
   return a
 },{tx:0,rx:0}))
-const codes = computed(()=>[...new Set([1,2,3,4,5,6,...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
+const codes = computed(()=>[...new Set([1,2,3,4,5,6,...(isSlave(s)?[15,16]:[]),...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
 const matches = (t:Round,row:LinkEvent) => matchesRound(state,t,row)
 const visibleRounds = computed(()=>filtered.value?s.rounds.filter(t=>t.indices.some(i=>matches(t,s.rows[i]))):s.rounds)
-const visibleRows = computed(()=>visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))
+const visibleRows = computed(()=>raw.value
+  ? orderedRawRows(s.rounds,s.rows,(t,row)=>!filtered.value||matches(t,row))
+  : visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))
 const comparable = computed(()=>{
   let count=0
   for(const t of visibleRounds.value) for(const i of t.indices) if(s.rows[i].hex && (!filtered.value || matches(t,s.rows[i])) && ++count===2)return true
@@ -97,9 +99,10 @@ function exportLog() {
 }
 function clearLog() {
   if(s.busy||props.running||!s.rows.length)return
-  const {rows,rounds,tx,rx,series,result,resultNote}=s
+  const {rows,rounds,tx,rx,series,result,resultNote,nextRound}=s
   s.rows=[]
   s.rounds=[]
+  s.nextRound=0
   s.tx=s.rx=0
   s.series=null
   s.result=''
@@ -110,12 +113,13 @@ function clearLog() {
   clearFilters(true)
   emit('notice','已清空报文',()=>{
     for(const t of s.rounds) {
-      t.id+=rounds.length
+      t.id+=nextRound
       t.indices=t.indices.map(i=>i+rows.length)
     }
     if(!s.rounds.length && !s.busy && !s.series) Object.assign(s,{series,result,resultNote})
     s.rows=rows.concat(s.rows)
     s.rounds=rounds.concat(s.rounds)
+    s.nextRound=nextRound+s.rounds.length-rounds.length
     s.tx+=tx
     s.rx+=rx
     state.picked=[]
@@ -340,11 +344,12 @@ function showDiff() {
   if (canCompare.value) diffOpen.value = true
 }
 
-watch(() => s.rows.length, (count, previous) => {
-  // A WebView message may add several rows before the next render.
-  // Hidden rows update totals, but must not move the reader or show the arrow.
-  if (count <= previous || (filtered.value && !visibleRounds.value.some(t =>
-    t.indices.some(i=>i>=previous && matches(t,s.rows[i]))))) return
+watch(() => s.logSeq, () => {
+  // Pruning keeps rows.length constant once the retention window is full, so
+  // this sequencing counter is the reliable signal for newly appended events.
+  const latestRound = s.rounds.at(-1)
+  const latestRow = s.rows.at(-1)
+  if (latestRound && latestRow && filtered.value && !matches(latestRound, latestRow)) return
   refreshWidths()
   if (isSelectedText() || !s.follow) {
     s.follow = false
@@ -389,17 +394,17 @@ onBeforeUnmount(() => {
     <span v-if="s.resultNote" class="connectionStatus" id="resultNote" role="status">{{ s.resultNote }}</span>
     <div id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</div>
     <div id="streamTools">
-      <div class="segment"><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button></div>
+      <div class="segment"><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始报文</button><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button></div>
       <i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i>
       <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
       <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters()">清除筛选</button>
       <button id="logFormat" class="lite" :aria-label="'报文显示格式：' + state.format + '，切换为 ' + nextFormat(state.format)"
         :data-tip="'切换为 ' + nextFormat(state.format)" @click="cycleLogFormat"><Icon name="swap"/>{{ state.format }}</button>
-      <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
+      <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出字节对比':'字节对比' }}</button>
       <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
       <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
     </div>
-    <div id="choose" :hidden="!state.comparing">已选 {{ state.picked.length }} / 2<button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">查看差异</button></div>
+    <div id="choose" :hidden="!state.comparing">已选 {{ state.picked.length }} / 2<button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">字节对比</button></div>
     <div id="grid" ref="grid" :class="{comparing:state.comparing,byRound:!raw}" @scroll="onScroll">
       <div class="row head" id="head">
         <component :is="raw?'div':'span'" v-for="(label,i) in headers" :key="i" :class="{th:raw||i<5}">
@@ -425,7 +430,7 @@ onBeforeUnmount(() => {
         <button role="menuitem" @click="chooseSave"><Icon name="plus"/>存入报文库</button>
       </div>
       <div id="records" ref="records" tabindex="0" aria-label="报文记录" @contextmenu="showSaveMenu">
-        <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':'点击下方发送第一条报文' }}</div>
+        <div v-if="!visibleRounds.length" class="empty"><Icon name="log"/>{{ filtered?'无匹配报文':isSlave(s)?'等待主站请求':'点击下方发送第一条报文' }}</div>
         <template v-else-if="!raw">
           <RoundRow v-for="t in visibleRounds" :key="t.id" :t="t" :s="s" :format="state.format" @reuse="emit('reuse',$event)"/>
         </template>

@@ -10,11 +10,12 @@ const s = props.s
 const dialog = ref<HTMLDialogElement>()
 const interval = ref<number | string>(s.series?.interval ?? 1000)
 const times = ref<number | string>(s.series?.total ?? 5)
-const issue = computed(() => seriesIssue(s, Number(interval.value), Number(times.value)))
+const continuous = ref(s.series?.continuous ?? false)
+const issue = computed(() => seriesIssue(s, Number(interval.value), Number(times.value), continuous.value))
 const bytes = computed(() => s.preview?.hex || (s.assisted ? s.frame : s.raw))
 function start() {
   if (!dialog.value?.open || issue.value) return
-  if (props.controller.startSeries(s, Number(interval.value), Number(times.value))) emit('close')
+  if (props.controller.startSeries(s, Number(interval.value), Number(times.value), continuous.value)) emit('close')
 }
 onMounted(() => dialog.value?.showModal())
 onBeforeUnmount(() => dialog.value?.close())
@@ -30,7 +31,11 @@ onBeforeUnmount(() => dialog.value?.close())
       <div class="pane mono">{{ bytes }}</div>
       <div class="fields">
         <label>间隔（毫秒）<input id="interval" type="number" min="100" max="60000" v-model="interval"></label>
-        <label>次数<input id="times" type="number" min="1" max="1000" v-model="times"></label>
+        <label>模式<select id="pollMode" v-model="continuous">
+          <option :value="false">有限次数</option>
+          <option :value="true">持续轮询</option>
+        </select></label>
+        <label>次数<input id="times" type="number" min="1" max="1000" v-model="times" :disabled="continuous"></label>
       </div>
       <div class="bad" id="toolError" role="alert">{{ issue }}</div>
       <div class="actions"><button id="start" class="primary" :disabled="!!issue" @click="start">开始</button></div>

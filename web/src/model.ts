@@ -1,13 +1,15 @@
 import { appendEvent, type Round } from './transactions'
-import type { Call, LinkEvent, LinkInfo, PeerInfo, Status } from './bridge'
+import type { Call, LinkEvent, LinkInfo, PeerInfo, SlaveAlias, SlaveArea, SlaveAreaWindow, SlaveCell, SlaveConfig, SlaveResponseSettings, SlaveSnapshot, Status } from './bridge'
 import { bytesToHex, decodeFormat, isFormatEmpty, type ConversionFormat } from './conversion'
 import { getMessageTableState, matchesRound } from './messageTable'
+import { newMonitor } from './monitor'
 import { beginSeries, finishRound, recordSeriesWrite, running, stopSeries, type Series } from './series'
-import { destination, isServer, stillSelected, targetIssue, type Destination } from './targets'
-export { isServer } from './targets'
+import { destination, isServer, isSlave, stillSelected, targetIssue, type Destination } from './targets'
+export { isServer, isSlave } from './targets'
 
 export type Protocol = 'TCP' | 'RTU'
-export type TcpRole = 'client' | 'server'
+export type SessionRole = 'client' | 'slave'
+export type TcpRole = SessionRole | 'server'
 export type ChecksumMode = 'none' | 'crc' | 'ccitt16' | 'crc32' | '0-add8' | 'add8' | 'xor8' | 'add16'
 export const checksumOptions: { id: ChecksumMode, label: string, short: string, desc: string, bytes: number }[] = [
   { id: 'none', label: 'None', short: 'CRC', desc: '不追加校验', bytes: 0 },
@@ -26,7 +28,19 @@ export const parameters = (sessionCount = 0) => ({
   role: 'client' as TcpRole,
   ip: '192.168.1.' + (20 + sessionCount % 235), port: '502',
   localIp: '', localPort: '',
-  serial: '', speed: '9600', bits: '8', parity: '无', stop: '1', dtr: false, rts: false
+  serial: '', speed: '9600', bits: '8', parity: '无', stop: '1', dtr: false, rts: false,
+  slaveUnitId: '1',
+  slaveCoilsStart: '0', slaveCoilsQuantity: '100',
+  slaveDiscreteInputsStart: '0', slaveDiscreteInputsQuantity: '100',
+  slaveHoldingRegistersStart: '0', slaveHoldingRegistersQuantity: '100',
+  slaveInputRegistersStart: '0', slaveInputRegistersQuantity: '100',
+  slaveInitialValues: [] as SlaveCell[],
+  slaveAliases: [] as SlaveAlias[],
+  slaveResponse: { mode: 'Normal', delayMilliseconds: 0 } as SlaveResponseSettings,
+  slaveRows: '20',
+  slaveHideAlias: false,
+  slavePlcAddresses: false,
+  slaveAddressInCell: true,
 })
 export type Issue = { key: ConnectionKey, message: string }
 function validIpv4(ip: string) {
@@ -36,13 +50,76 @@ function validIpv4(ip: string) {
 function validPort(port: string) {
   return /^\d+$/.test(port) && +port >= 1 && +port <= 65535
 }
+function validRange(text: string, min: number, max: number) {
+  return /^\d+$/.test(text.trim()) && +text.trim() >= min && +text.trim() <= max
+}
+export function slaveWindows(p: Connection) {
+  return {
+    coils: { start: +p.slaveCoilsStart, quantity: +p.slaveCoilsQuantity },
+    discreteInputs: { start: +p.slaveDiscreteInputsStart, quantity: +p.slaveDiscreteInputsQuantity },
+    holdingRegisters: { start: +p.slaveHoldingRegistersStart, quantity: +p.slaveHoldingRegistersQuantity },
+    inputRegisters: { start: +p.slaveInputRegistersStart, quantity: +p.slaveInputRegistersQuantity },
+  }
+}
+function insideWindow(cell: SlaveCell, window: SlaveAreaWindow) {
+  return cell.address >= window.start && cell.address < window.start + window.quantity
+}
+export function buildSlaveConfig(p: Connection): SlaveConfig {
+  const areas = slaveWindows(p)
+  const initialValues = (p.slaveInitialValues ?? []).filter(cell => insideWindow(cell, areas[cell.area]))
+  const delay = p.slaveResponse?.delayMilliseconds
+  const validDelay = typeof delay === 'number' && Number.isInteger(delay) && delay >= 0 && delay <= 10000 ? delay : 0
+  return {
+    unitId: +p.slaveUnitId,
+    areas,
+    initialValues,
+    response: {
+      mode: p.slaveResponse?.mode ?? 'Normal',
+      delayMilliseconds: validDelay,
+    },
+  }
+}
+function validateSlaveFields(protocol: Protocol, p: Connection): Issue | null {
+  const minUnit = protocol === 'RTU' ? 1 : 0
+  const maxUnit = protocol === 'RTU' ? 247 : 255
+  if (!validRange(p.slaveUnitId, minUnit, maxUnit))
+    return { key: 'slaveUnitId', message: `站号范围为 ${minUnit} 至 ${maxUnit}` }
+  const areas: { start: keyof Connection, quantity: keyof Connection, label: string }[] = [
+    { start: 'slaveCoilsStart', quantity: 'slaveCoilsQuantity', label: '线圈' },
+    { start: 'slaveDiscreteInputsStart', quantity: 'slaveDiscreteInputsQuantity', label: '离散输入' },
+    { start: 'slaveHoldingRegistersStart', quantity: 'slaveHoldingRegistersQuantity', label: '保持寄存器' },
+    { start: 'slaveInputRegistersStart', quantity: 'slaveInputRegistersQuantity', label: '输入寄存器' },
+  ]
+  for (const item of areas) {
+    const startText = String(p[item.start])
+    const quantityText = String(p[item.quantity])
+    if (!validRange(startText, 0, 65535))
+      return { key: item.start, message: `${item.label}起始地址范围为 0 至 65535` }
+    if (!validRange(quantityText, 1, 65536))
+      return { key: item.quantity, message: `${item.label}数量范围为 1 至 65536` }
+    if (+startText.trim() + +quantityText.trim() > 65536)
+      return { key: item.quantity, message: `${item.label}起始地址加数量不能超过 65536` }
+  }
+  const response = p.slaveResponse
+  if (response?.mode === 'Delay') {
+    const delay = response.delayMilliseconds
+    if (typeof delay !== 'number' || !Number.isInteger(delay) || delay < 0 || delay > 10000)
+      return { key: 'slaveResponse', message: '延迟回复范围为 0 至 10000 毫秒' }
+  }
+  return null
+}
 export function validate(protocol: Protocol, p: Connection): Issue | null {
-  if (protocol === 'RTU') return p.serial ? null : { key: 'serial', message: '请选择串口' }
-  if (p.role === 'server') {
+  if (protocol === 'RTU') {
+    if (!p.serial) return { key: 'serial', message: '请选择串口' }
+    if (p.role === 'slave') return validateSlaveFields(protocol, p)
+    return null
+  }
+  if (p.role === 'server' || p.role === 'slave') {
     if (p.localIp.trim() && !validIpv4(p.localIp.trim()))
       return { key: 'localIp', message: '请输入有效的本地 IPv4 地址' }
     if (!validPort(p.localPort.trim()))
       return { key: 'localPort', message: '本地端口范围为 1 至 65535' }
+    if (p.role === 'slave') return validateSlaveFields(protocol, p)
     return null
   }
   if (!validIpv4(p.ip)) return { key: 'ip', message: '请输入有效的 IPv4 地址' }
@@ -74,25 +151,28 @@ const selection = () => ({ start: 0, end: 0, scroll: 0 })
 export type Session = ReturnType<typeof newSession>
 export function newSession(id: string, protocol: Protocol, params: Connection) {
   return {
-    id, protocol, params: { ...params }, generation: 0, opening: false, disconnecting: false,
+    id, protocol, params: { ...params, slaveInitialValues: (params.slaveInitialValues ?? []).map(cell => ({ ...cell })), slaveAliases: (params.slaveAliases ?? []).map(item => ({ ...item })), slaveResponse: { ...params.slaveResponse } }, generation: 0, opening: false, disconnecting: false,
     localAddress: '', remoteAddress: '', peers: [] as PeerInfo[], targetPeer: '',
+    slave: null as SlaveSnapshot | null, slaveHeight: 560, slaveChanged: {} as Record<string, number>,
     issue: null as Issue | null, linkError: '', openFailed: false, busy: false, closed: false,
     raw: '', sendFormat: 'HEX' as ConversionFormat, assisted: false, editingHex: false, frame: '', touched: false,
     autoCRC: false, checksum: 'none' as ChecksumMode, lastChecksum: 'crc' as Exclude<ChecksumMode, 'none'>, series: null as Series | null, librarySending: false,
     reading: newForm('3'), writing: newForm('5'), write: false, tid: 1,
     version: 0, preview: null as Preview | null, validating: false, invalid: '', error: '',
     connectedAt: 0, height: 64, rawSelection: selection(),
-    rounds: [] as Round[], rows: [] as LinkEvent[], tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
+    rounds: [] as Round[], nextRound: 0, logSeq: 0, rows: [] as LinkEvent[], monitor: newMonitor(), monitorLink: '', tx: 0, rx: 0, result: '' as Status | 'waiting', resultNote: '',
     scroll: 0, panelScroll: 0, follow: true, unread: false
   }
 }
 
 export const activeForm = (s: Session) => s.write ? s.writing : s.reading
+export const modeLabel = (s: Pick<Session, 'protocol' | 'params'>) =>
+  `${s.protocol} ${isSlave(s) ? '从站' : '主站'}`
 export const endpoint = (s: Session) => s.protocol === 'TCP'
   ? (isServer(s)
       ? '监听 ' + (s.params.localIp || '0.0.0.0') + ':' + (s.params.localPort || '—')
       : (s.params.ip || '—') + ':' + (s.params.port || '—'))
-  : s.params.serial || '—'
+  : (isSlave(s) && s.params.serial ? `${s.params.serial} #${s.params.slaveUnitId || '1'}` : s.params.serial || '—')
 export const localSummary = (s: Session) => {
   if (s.protocol !== 'TCP') return s.params.serial || '—'
   if (s.localAddress) return s.localAddress
@@ -105,7 +185,7 @@ export const remoteSummary = (s: Session) => {
   if (s.protocol !== 'TCP') return ''
   if (isServer(s)) {
     if (!s.generation) return '等待监听'
-    return s.peers.length ? `${s.peers.length} 个客户端` : '等待客户端连接'
+    return s.peers.length ? `${s.peers.length} 个主站` : '等待主站连接'
   }
   return s.remoteAddress || ((s.params.ip || '—') + ':' + (s.params.port || '—'))
 }
@@ -115,7 +195,7 @@ export const compactName = (name: string) => name.length > 18 ? name.slice(0, 8)
 export function linkStatus(s: Session) {
   if (isServer(s)) {
     if (s.opening) return '正在启动'
-    if (s.generation) return s.peers.length ? `监听中（${s.peers.length}）` : '等待连接'
+    if (s.generation) return s.peers.length ? `监听中（${s.peers.length}）` : '等待主站'
     if (s.openFailed) return '监听失败'
     return '未监听'
   }
@@ -126,7 +206,7 @@ export function linkStatus(s: Session) {
   return tcp ? '未连接' : '串口未打开'
 }
 
-const ready = (s: Session) => !!s.generation && !targetIssue(s) &&
+const ready = (s: Session) => !isSlave(s) && !!s.generation && !targetIssue(s) &&
   !s.disconnecting && !s.busy && !s.closed && !s.validating && !s.error && !!s.preview?.length
 export const canSend = (s: Session) => !running(s) && ready(s)
 export const activeChecksum = (s: Pick<Session, 'autoCRC' | 'checksum'>): ChecksumMode =>
@@ -181,10 +261,20 @@ export class Controller {
     const endpoint = { protocol: s.protocol, ip: client ? p.ip : '', port: client ? +p.port : 0, serial: p.serial,
       speed: +p.speed, bits: +p.bits, parity: p.parity, stop: +p.stop, dtr: p.dtr, rts: p.rts,
       role: p.role, localIp: p.localIp.trim(), localPort: s.protocol === 'TCP' ? +p.localPort : 0 }
+    const monitorLink = s.protocol === 'TCP'
+      ? `TCP:${p.ip}:${p.port}`
+      : `RTU:${p.serial}:${p.speed}:${p.bits}:${p.parity}:${p.stop}`
     s.opening = true
     try {
+      if (isSlave(s)) {
+        await this.syncSlaveConfig(s)
+      }
       const generation = await this.call<number>('open', s.id, { endpoint })
       if (!s.closed) {
+        if (!isSlave(s) && s.monitorLink !== monitorLink) {
+          s.monitor = newMonitor()
+          s.monitorLink = monitorLink
+        }
         s.generation = generation
         s.connectedAt = Date.now()
         s.result = ''
@@ -204,6 +294,79 @@ export class Controller {
       }
     } catch (error) { s.openFailed = true; s.linkError = describe(error) }
     finally { s.opening = false }
+  }
+
+  async syncSlaveConfig(s: Session) {
+    if (s.closed) return null
+    const snapshot = await this.call<SlaveSnapshot>('slaveConfig', s.id, { slave: buildSlaveConfig(s.params) })
+    if (!s.closed && snapshot) {
+      s.slave = snapshot
+      s.slaveChanged = {}
+    }
+    return snapshot
+  }
+
+  async syncSlaveResponse(s: Session) {
+    if (s.closed) return null
+    const snapshot = await this.call<SlaveSnapshot>('slaveResponse', s.id, { slave: buildSlaveConfig(s.params) })
+    if (!s.closed && snapshot) s.slave = snapshot
+    return snapshot
+  }
+
+  async loadSlaveState(s: Session) {
+    if (s.closed) return null
+    const snapshot = await this.call<SlaveSnapshot>('slaveState', s.id)
+    if (!s.closed && snapshot) s.slave = snapshot
+    return snapshot
+  }
+
+  async editSlaveValues(s: Session, edits: SlaveCell[], persistInitial = true) {
+    if (s.closed || !edits.length) return null
+    const snapshot = await this.call<SlaveSnapshot>('slaveEdit', s.id, { edits, persistInitial })
+    if (!s.closed && snapshot) {
+      s.slave = snapshot
+      if (persistInitial) {
+        const map = new Map<string, SlaveCell>()
+        for (const item of s.params.slaveInitialValues ?? [])
+          map.set(`${item.area}:${item.address}`, item)
+        for (const edit of edits) {
+          const key = `${edit.area}:${edit.address}`
+          if (edit.value === 0) map.delete(key)
+          else map.set(key, { ...edit })
+        }
+        s.params.slaveInitialValues = [...map.values()]
+      }
+    }
+    return snapshot
+  }
+
+  async resetSlave(s: Session) {
+    if (s.closed) return null
+    const snapshot = await this.call<SlaveSnapshot>('slaveReset', s.id)
+    if (!s.closed && snapshot) {
+      s.slave = snapshot
+      s.slaveChanged = {}
+    }
+    return snapshot
+  }
+
+  receiveSlave(s: Session, snapshot: SlaveSnapshot) {
+    if (s.closed) return
+    const prev = s.slave
+    if (prev) {
+      const now = Date.now()
+      const areas: SlaveArea[] = ['coils', 'discreteInputs', 'holdingRegisters', 'inputRegisters']
+      for (const area of areas) {
+        const oldArr = prev[area]
+        const newArr = snapshot[area]
+        const start = snapshot.areas[area]?.start ?? 0
+        const sameWindow = prev.areas?.[area]?.start === start && oldArr.length === newArr.length
+        for (let i = 0; i < newArr.length; i++) {
+          if (sameWindow && oldArr[i] !== newArr[i]) s.slaveChanged[`${area}:${start + i}`] = now
+        }
+      }
+    }
+    s.slave = snapshot
   }
 
   async setSignals(s: Session, dtr: boolean, rts: boolean) {
@@ -283,8 +446,8 @@ export class Controller {
     if (canSend(s)) await this.dispatch(s)
   }
 
-  startSeries(s: Session, interval: number, total: number) {
-    return beginSeries(s, interval, total, () => { void this.dispatch(s) })
+  startSeries(s: Session, interval: number, total: number, continuous = false) {
+    return beginSeries(s, interval, total, () => { void this.dispatch(s) }, continuous)
   }
 
   // A library send uses its own verified raw revision. The editor stays untouched.
@@ -306,7 +469,7 @@ export class Controller {
       if (packet !== undefined) {
         const check = await this.call<Preview>('preview', s.id, { version, kind:'raw', text:packet })
         if (check.error || !check.length || check.hex !== packet) throw Error(check.error || '请核对报文')
-        if (generation === s.generation && !stillSelected(s, saved)) throw Error('客户端已变更，请重新确认')
+        if (generation === s.generation && !stillSelected(s, saved)) throw Error('主站已变更，请重新确认')
         if (!active() || generation !== s.generation || s.closed || s.disconnecting || !s.busy ||
             version !== s.version || running(s)) {
           if (!s.closed && version === s.version) {
@@ -363,8 +526,11 @@ export class Controller {
       // EOF ends the wait. Only a write error can label a request as failed.
       if (s.busy) { s.result = ''; s.resultNote = '' }
     } else {
-      appendEvent(s, event)
-      if (!s.follow && matchesRound(getMessageTableState(s), s.rounds.at(-1)!, event)) s.unread = true
+      const shifted = appendEvent(s, event)
+      const table = getMessageTableState(s)
+      if (shifted && table.picked.length)
+        table.picked = table.picked.map(index => index - shifted).filter(index => index >= 0)
+      if (!s.follow && matchesRound(table, s.rounds.at(-1)!, event)) s.unread = true
       if (event.type === 'tx') { s.tx++; recordSeriesWrite(s, event.hex) }
       if (event.type === 'rx') s.rx++
       if (event.status) {

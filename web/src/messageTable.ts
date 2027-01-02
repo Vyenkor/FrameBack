@@ -39,6 +39,18 @@ export function matchesRound(state:MessageTableState,t:Round,row:LinkEvent) {
   return !term || [row.hex,row.hex.replaceAll(' ',''),formatted,row.time,t.state,t.fn==null?'原始报文':code(t.fn)+' '+fnName(t.fn),locationText(t),'#'+t.id].join(' ').toLowerCase().includes(term)
 }
 
+export function orderedRawRows(rounds: Round[], rows: LinkEvent[],
+  matches?: (round: Round, row: LinkEvent) => boolean): Array<{ t: Round, row: LinkEvent, index: number }> {
+  const roundByIndex = new Map<number, Round>()
+  for (const round of rounds) for (const index of round.indices) roundByIndex.set(index, round)
+  const result: Array<{ t: Round, row: LinkEvent, index: number }> = []
+  rows.forEach((row, index) => {
+    const round = roundByIndex.get(index)
+    if (round && (!matches || matches(round, row))) result.push({ t: round, row, index })
+  })
+  return result
+}
+
 export function filterMessages(rows: LinkEvent[], filters: MessageFilters): Array<{ row: LinkEvent, index: number }> {
   const result: Array<{ row: LinkEvent, index: number }> = []
   const filtering = filters.some(Boolean)

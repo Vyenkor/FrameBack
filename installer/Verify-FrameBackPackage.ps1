@@ -54,7 +54,7 @@ foreach ($asset in $assets) {
         throw "Prototype-only content in $file"
     }
 }
-foreach ($feature in '新建标签页','历史会话','PowerShell','CMD','工作目录','清除筛选','双击还原','字节对比','撤销','定时发送','发送格式','报文显示格式','服务端（本地监听）','ModbusCRC16','创建会话时自动连接','CRC-16/MODBUS') {
+foreach ($feature in '新建标签页','历史会话','PowerShell','CMD','工作目录','清除筛选','双击还原','字节对比','撤销','定时发送','发送格式','报文显示格式','TCP 主站','TCP 从站','ModbusCRC16','创建会话时自动连接','CRC-16/MODBUS') {
     if (!$webCode.Contains($feature)) { throw "Missing product feature $feature" }
 }
 $hash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()

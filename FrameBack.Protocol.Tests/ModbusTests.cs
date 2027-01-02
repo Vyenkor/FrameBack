@@ -120,7 +120,7 @@ public sealed class ModbusTests
     [InlineData("1", "65535", "1", "", "", "", "qty", "当前地址可读取的数量为 1 至 1")]
     [InlineData("1", "65535", "1", "2", "", "", "qty", "当前地址可读取的数量为 1 至 1")]
     [InlineData("1", "65535", "3", "2", "", "", "qty", "当前地址可读取的数量为 1 至 1")]
-    [InlineData("1", "1", "5", "", "", "", "coil", "请选择开或关")]
+    [InlineData("1", "1", "5", "", "", "", "coil", "请选择 0 关或 1 开")]
     [InlineData("1", "1", "6", "", "", "65536", "value", "请输入 0 至 65535 的整数值")]
     [InlineData("1", "65536", "3", "1", "", "", "addr", "请输入 0 至 65535 的整数地址")]
     public void Build_validates_range_boundaries_and_invalid_fields(string unit, string addr, string fn, string qty, string coil, string value, string invalidField, string error)
@@ -133,7 +133,7 @@ public sealed class ModbusTests
     [Theory]
     [InlineData("TCP", "0", "0", "1", "2000", "", null)]
     [InlineData("TCP", "0", "65535", "3", "1", "", null)]
-    [InlineData("TCP", "256", "0", "3", "1", "unit", "单元标识范围为 0 至 255")]
+    [InlineData("TCP", "256", "0", "3", "1", "unit", "站号范围为 0 至 255")]
     [InlineData("RTU", "0", "0", "3", "1", "station", "站号范围为 1 至 247")]
     [InlineData("RTU", "248", "0", "3", "1", "station", "站号范围为 1 至 247")]
     public void Build_checks_unit_and_quantity_boundaries(string protocol, string unit, string addr, string fn, string qty, string invalidField, string? error)
@@ -161,7 +161,7 @@ public sealed class ModbusTests
     [InlineData("TCP", "00 01 00 00 00 05 01 03 00 00 00 02", "报文头的长度字段应为 00 06")]
     [InlineData("TCP", "00 01 00 01 00 06 01 03 00 00 00 02", "协议标识应为 00 00")]
     [InlineData("RTU", "01 03 00 00 00 02 C5 0B", "CRC 应为 C4 0B")]
-    [InlineData("RTU", "01 05 00 00 12 34 00 00", "线圈值应为 FF 00（开）或 00 00（关）")]
+    [InlineData("RTU", "01 05 00 00 12 34 00 00", "线圈值应为 FF 00（1 开）或 00 00（0 关）")]
     [InlineData("TCP", "00 01 00 00 00 06 01 07 00 00 00 02", "辅助组帧支持 01 至 06，其他功能码请用原始报文")]
     [InlineData("TCP", "00 01 00 00 00 06 01 03 00 00 00", "TCP 请求应为 12 字节，当前 11 字节")]
     public void Decode_checks_protocol_headers_crc_and_request_shape(string protocol, string text, string error)
