@@ -33,6 +33,7 @@ public sealed class Link : IAsyncDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly Task reading;
     private readonly Lazy<Task> disposal;
+    private readonly TimeSpan rtuIdleTimeout;
     private readonly object peersGate = new();
     private readonly List<ServerPeer> peers = [];
     private int peerSeq;
@@ -91,11 +92,12 @@ public sealed class Link : IAsyncDisposable
             wire.Dispose();
             throw new OperationCanceledException("已取消连接", cancellationToken);
         }
-        return new Link(wire, endpoint.Protocol == "TCP", publish, replyTimeoutMs, slaveDevice, onSlaveChanged);
+        return new Link(wire, endpoint.Protocol == "TCP", publish, replyTimeoutMs, slaveDevice, onSlaveChanged,
+            endpoint.Protocol == "RTU" ? RtuIdleTimeoutMs(endpoint) : 20);
     }
 
     internal Link(IWire wire, bool tcp, Action<LinkEvent> publish, int replyTimeoutMs,
-        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null)
+        SlaveDevice? slave = null, Action<SlaveSnapshot>? onSlaveChanged = null, int rtuIdleTimeoutMs = 20)
     {
         this.wire = wire;
         this.tcp = tcp;
@@ -105,6 +107,7 @@ public sealed class Link : IAsyncDisposable
         replyTimeout = TimeSpan.FromMilliseconds(replyTimeoutMs);
         replies = new(tcp);
         disposal = new(CloseAsync);
+        rtuIdleTimeout = TimeSpan.FromMilliseconds(rtuIdleTimeoutMs);
         reading = Task.Run(ReadLoopAsync);
     }
 
@@ -495,11 +498,24 @@ public sealed class Link : IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
+    private static int RtuIdleTimeoutMs(Endpoint endpoint)
+    {
+        var parityBits = endpoint.Parity == "无" ? 0 : 1;
+        var characterBits = 1 + endpoint.Bits + parityBits + endpoint.Stop;
+        var gapMs = 3.5 * characterBits * 1000.0 / Math.Max(1, endpoint.Speed);
+        return Math.Max(20, (int)Math.Ceiling(gapMs));
+    }
+
     private async Task ReadLoopAsync()
     {
         var buffer = new byte[8192];
         var rtuFramer = slave is not null && !tcp ? new RtuSlaveFramer() : null;
-        var rtuFrames = rtuFramer is not null ? new List<RtuSlaveFrame>() : null;
+        var rtuInputs = rtuFramer is not null ? new List<RtuSlaveInput>() : null;
+        var rtuLastRead = new long[1];
+        using var rtuIdleStop = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        var rtuIdleFlush = rtuFramer is not null
+            ? Task.Run(() => FlushRtuIdleAsync(rtuFramer, rtuLastRead, rtuIdleStop.Token))
+            : null;
         try
         {
             while (!stop.IsCancellationRequested)
@@ -509,10 +525,14 @@ public sealed class Link : IAsyncDisposable
                 if (length == 0) break;
                 if (rtuFramer is not null)
                 {
-                    rtuFrames!.Clear();
-                    rtuFramer.Append(buffer.AsSpan(0, length), rtuFrames);
-                    foreach (var frame in rtuFrames)
-                        await HandleRtuSlaveFrameAsync(frame).ConfigureAwait(false);
+                    Interlocked.Exchange(ref rtuLastRead[0], received);
+                    rtuInputs!.Clear();
+                    rtuFramer.Append(buffer.AsSpan(0, length), rtuInputs);
+                    foreach (var input in rtuInputs)
+                    {
+                        if (input is RtuSlaveNoise noise) await EmitRtuNoiseAsync(noise).ConfigureAwait(false);
+                        else if (input is RtuSlaveFrame frame) await HandleRtuSlaveFrameAsync(frame).ConfigureAwait(false);
+                    }
                     continue;
                 }
                 await gate.WaitAsync().ConfigureAwait(false);
@@ -530,6 +550,8 @@ public sealed class Link : IAsyncDisposable
         catch (Exception ex) when (NetworkError(ex)) { }
         finally
         {
+            rtuIdleStop.Cancel();
+            if (rtuIdleFlush is not null) await rtuIdleFlush.ConfigureAwait(false);
             await gate.WaitAsync().ConfigureAwait(false);
             try
             {
@@ -547,6 +569,38 @@ public sealed class Link : IAsyncDisposable
                 catch (Exception ex) when (NetworkError(ex)) { }
             }
         }
+    }
+
+    private async Task FlushRtuIdleAsync(RtuSlaveFramer framer, long[] lastRead, CancellationToken token)
+    {
+        var inputs = new List<RtuSlaveInput>();
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(5, token).ConfigureAwait(false);
+                var last = Interlocked.Read(ref lastRead[0]);
+                if (last == 0 || Stopwatch.GetElapsedTime(last) < rtuIdleTimeout) continue;
+                inputs.Clear();
+                framer.Flush(inputs);
+                foreach (var input in inputs)
+                {
+                    if (input is RtuSlaveNoise noise) await EmitRtuNoiseAsync(noise).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task EmitRtuNoiseAsync(RtuSlaveNoise noise)
+    {
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!stop.IsCancellationRequested)
+                Emit("rx", noise.Raw, note: "无法解析的报文，已重新同步", status: "invalid");
+        }
+        finally { gate.Release(); }
     }
 
     private async Task HandleRtuSlaveFrameAsync(RtuSlaveFrame frame)

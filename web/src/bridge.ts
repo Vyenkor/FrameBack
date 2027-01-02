@@ -1,4 +1,4 @@
-export type Status = '' | 'sent' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
+export type Status = '' | 'sent' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed' | 'invalid'
 export type SlaveArea = 'coils' | 'discreteInputs' | 'holdingRegisters' | 'inputRegisters'
 export type SlaveResponseMode = 'Normal' | 'Silent' | 'Delay' | 'Busy'
 export interface SlaveAreaWindow {

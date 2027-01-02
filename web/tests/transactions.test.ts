@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { appendEvent, metrics, registers, hasCRC, csv, type Round } from '../src/transactions'
 import { Controller, newSession, parameters } from '../src/model'
 import { roundLayout, roundWidths, changeRoundWidth } from '../src/columnLayout'
-import { getMessageTableState, matchesRound } from '../src/messageTable'
+import { getMessageTableState, matchesRound, orderedRawRows } from '../src/messageTable'
 
 const request='00 01 00 00 00 06 01 03 00 10 00 03'
 const reply='00 01 00 00 00 09 01 03 06 3F 80 00 00 FF FF'
@@ -122,6 +122,10 @@ it('groups concurrent TCP slave responses with the requesting master and transac
   expect(s.rounds[0].indices).toEqual([0,2])
   expect(s.rounds[1].indices).toEqual([1,3])
   expect(s.rounds.map(t=>t.state)).toEqual(['正常','正常'])
+  const rawLines=orderedRawRows(s.rounds,s.rows)
+  expect(rawLines.map(({index})=>index)).toEqual([0,1,2,3])
+  expect(csv(rawLines).split('\r\n').slice(1).map(line=>line.split(',')[3]))
+    .toEqual([req(1),req(2),res(1),res(2)])
 })
 
 it('keeps an RTU unicast response out of an earlier broadcast transaction',()=>{
@@ -196,23 +200,36 @@ it('decodes successful bit and register reads into independent monitor variables
   const s=newSession('mon','TCP',parameters())
   appendEvent(s,{...base,type:'tx',hex:request})
   appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply,time:'00:00:00.010'})
-  expect(s.monitor.values['holdingRegisters:16']).toMatchObject({value:16256,updated:'00:00:00.010',changes:0})
-  expect(s.monitor.values['holdingRegisters:18']?.value).toBe(65535)
+  expect(s.monitor.values['1:holdingRegisters:16']).toMatchObject({value:16256,updated:'00:00:00.010',changes:0})
+  expect(s.monitor.values['1:holdingRegisters:18']?.value).toBe(65535)
 
   appendEvent(s,{...base,type:'tx',hex:'00 02 00 00 00 06 01 01 00 20 00 0A'})
   appendEvent(s,{...base,type:'rx',hex:'00 02 00 00 00 05 01 01 02 05 02',status:'reply',matchedHex:'00 02 00 00 00 05 01 01 02 05 02',time:'00:00:00.020'})
-  expect(s.monitor.values['coils:32']?.value).toBe(1)
-  expect(s.monitor.values['coils:33']?.value).toBe(0)
-  expect(s.monitor.values['coils:41']?.value).toBe(1)
+  expect(s.monitor.values['1:coils:32']?.value).toBe(1)
+  expect(s.monitor.values['1:coils:33']?.value).toBe(0)
+  expect(s.monitor.values['1:coils:41']?.value).toBe(1)
 
   s.monitor.paused=true
   appendEvent(s,{...base,type:'tx',hex:request})
   appendEvent(s,{...base,type:'rx',hex:reply,status:'reply',matchedHex:reply,time:'00:00:00.030'})
-  expect(s.monitor.values['holdingRegisters:16']?.updated).toBe('00:00:00.010')
+  expect(s.monitor.values['1:holdingRegisters:16']?.updated).toBe('00:00:00.010')
   s.monitor.paused=false
   appendEvent(s,{...base,type:'tx',hex:request})
   appendEvent(s,{...base,type:'rx',hex:reply.replace('3F 80','3F 81'),status:'reply',matchedHex:reply.replace('3F 80','3F 81'),time:'00:00:00.040'})
-  expect(s.monitor.values['holdingRegisters:16']).toMatchObject({value:16257,changes:1})
+  expect(s.monitor.values['1:holdingRegisters:16']).toMatchObject({value:16257,changes:1})
+})
+
+it('keeps monitor variables separate for different stations at the same address',()=>{
+  const s=newSession('monunits','TCP',parameters())
+  const read=(unit:number,tid:number)=>`00 0${tid} 00 00 00 06 0${unit} 03 00 00 00 01`
+  const answer=(unit:number,tid:number,value:string)=>`00 0${tid} 00 00 00 05 0${unit} 03 02 00 ${value}`
+  appendEvent(s,{...base,type:'tx',hex:read(1,1)})
+  appendEvent(s,{...base,type:'rx',hex:answer(1,1,'0A'),status:'reply',matchedHex:answer(1,1,'0A')})
+  appendEvent(s,{...base,type:'tx',hex:read(2,2)})
+  appendEvent(s,{...base,type:'rx',hex:answer(2,2,'14'),status:'reply',matchedHex:answer(2,2,'14')})
+  expect(s.monitor.values['1:holdingRegisters:0']).toMatchObject({unit:1,value:10})
+  expect(s.monitor.values['2:holdingRegisters:0']).toMatchObject({unit:2,value:20})
+  expect(Object.keys(s.monitor.values)).toHaveLength(2)
 })
 
 it('retains only the latest transaction window without breaking row indexes or monitor state',()=>{
@@ -226,7 +243,7 @@ it('retains only the latest transaction window without breaking row indexes or m
   expect(s.rounds[0].indices[0]).toBe(0)
   expect(s.rows[s.rounds[0].indices[0]].type).toBe('tx')
   expect(s.rounds.at(-1)!.indices.every(index=>s.rows[index])).toBe(true)
-  expect(s.monitor.values['holdingRegisters:16']?.value).toBe(16256)
+  expect(s.monitor.values['1:holdingRegisters:16']?.value).toBe(16256)
 })
 
 

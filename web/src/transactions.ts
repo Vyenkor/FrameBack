@@ -10,6 +10,7 @@ export interface Round {
   indices:number[]
   state:'等待'|'正常'|'异常'|'超时'|'失败'|'回显'|'接收'
   slaveKey?:string
+  unit?:number
   ms?:number
   fn?:number
   addr?:number
@@ -60,6 +61,7 @@ export function hasCRC(data:number[]) {
 
 function decode(t:Round, data:number[], tcp:boolean) {
   const i = tcp ? 7 : 1
+  t.unit = tcp ? data[6] : data[0]
   t.fn = data[i]
   if (!t.fn) return
   if (t.fn >= 1 && t.fn <= 6) {
@@ -103,8 +105,8 @@ export function appendEvent(s:Session, r:LinkEvent) {
     let t: Round | undefined
     if (r.type === 'rx') {
       t = newSlaveRound(s, r.time, key)
-      decode(t, bytes(r.hex), tcp)
-      if (!slaveExpectsResponse(s, r, tcp)) t.state = '接收'
+      if (r.status !== 'invalid') decode(t, bytes(r.hex), tcp)
+      if (r.status === 'invalid' || !slaveExpectsResponse(s, r, tcp)) t.state = '接收'
     } else if (r.type === 'tx') {
       const peerPrefix = tcp ? `${r.peer ?? ''}:` : ''
       const matchByPeer = tcp && bytes(r.hex).length < 2

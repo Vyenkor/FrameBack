@@ -3,6 +3,7 @@ import type { SlaveArea } from './bridge'
 export type MonitorFormat = 'U16' | 'I16' | 'HEX' | 'BIN'
 export interface MonitorVariable {
   key: string
+  unit: number
   area: SlaveArea
   address: number
   value: number
@@ -22,7 +23,7 @@ const areas: Record<number, SlaveArea> = {
   3: 'holdingRegisters',
   4: 'inputRegisters',
 }
-type ReadRound = { fn?: number, addr?: number, qty?: number, response?: string }
+type ReadRound = { fn?: number, addr?: number, qty?: number, unit?: number, response?: string }
 
 export function decodeReadResponse(round: ReadRound, tcp: boolean) {
   if (!round.response || round.fn == null || round.addr == null || round.qty == null) return null
@@ -55,11 +56,12 @@ export function updateMonitor(monitor: MonitorState, round: ReadRound, tcp: bool
   const decoded = decodeReadResponse(round, tcp)
   if (!decoded) return
   const now = Date.now()
+  const unit = round.unit ?? 0
   for (const { address, value } of decoded.values) {
-    const key = `${decoded.area}:${address}`
+    const key = `${unit}:${decoded.area}:${address}`
     const old = monitor.values[key]
     monitor.values[key] = {
-      key, area: decoded.area, address, value, updated: time,
+      key, unit, area: decoded.area, address, value, updated: time,
       changedAt: !old || old.value !== value ? now : old.changedAt,
       changes: !old ? 0 : old.value !== value ? old.changes + 1 : old.changes,
     }

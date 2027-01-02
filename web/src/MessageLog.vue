@@ -4,7 +4,7 @@ import type { LinkEvent } from './bridge'
 import { bytesToHex, decodeFormat, formatHexAs, nextFormat } from './conversion'
 import { isSlave, type Session } from './model'
 import { hideHint } from './ui'
-import { getMessageTableState, matchesMessage, matchesRound, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
+import { getMessageTableState, matchesMessage, matchesRound, orderedRawRows, resetColumnWidth, resolveColumnWidths, setColumnWidth } from './messageTable'
 import ByteDiff from './ByteDiff.vue'
 import Icon from './Icon.vue'
 
@@ -70,7 +70,9 @@ const volume = computed(()=>s.rows.reduce((a,r)=>{
 const codes = computed(()=>[...new Set([1,2,3,4,5,6,...(isSlave(s)?[15,16]:[]),...s.rounds.flatMap(t=>t.fn==null?[]:[t.fn])])])
 const matches = (t:Round,row:LinkEvent) => matchesRound(state,t,row)
 const visibleRounds = computed(()=>filtered.value?s.rounds.filter(t=>t.indices.some(i=>matches(t,s.rows[i]))):s.rounds)
-const visibleRows = computed(()=>visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))
+const visibleRows = computed(()=>raw.value
+  ? orderedRawRows(s.rounds,s.rows,(t,row)=>!filtered.value||matches(t,row))
+  : visibleRounds.value.flatMap(t=>t.indices.filter(i=>!filtered.value||matches(t,s.rows[i])).map(index=>({t,row:s.rows[index],index}))))
 const comparable = computed(()=>{
   let count=0
   for(const t of visibleRounds.value) for(const i of t.indices) if(s.rows[i].hex && (!filtered.value || matches(t,s.rows[i])) && ++count===2)return true

@@ -85,9 +85,9 @@ try {
   assert.match(status, /已发送 [2-9] 次/)
   assert.match(status, /正常 [1-9]/)
 
-  await page.waitForSelector('[data-monitor-key="holdingRegisters:0"]')
-  assert.match(await page.innerText('[data-monitor-key="holdingRegisters:0"]'), /42/)
-  assert.match(await page.innerText('[data-monitor-key="holdingRegisters:1"]'), /43/)
+  await page.waitForSelector('[data-monitor-key="1:holdingRegisters:0"]')
+  assert.match(await page.innerText('[data-monitor-key="1:holdingRegisters:0"]'), /42/)
+  assert.match(await page.innerText('[data-monitor-key="1:holdingRegisters:1"]'), /43/)
   assert.match(await page.innerText('#monitorPanel'), /保持寄存器/)
   assert.equal(await page.locator('#monitorFormat option:checked').innerText(), '无符号 (U16)')
   await page.selectOption('#monitorFormat', 'BIN')
@@ -109,9 +109,9 @@ try {
   await page.fill('#raw', '00 02 00 00 00 06 01 01 00 20 00 02')
   await page.waitForSelector('#send:not([aria-disabled])')
   await page.click('#send')
-  await page.waitForSelector('[data-monitor-key="coils:32"]')
-  assert.match(await page.innerText('[data-monitor-key="coils:32"]'), /1 开/)
-  assert.match(await page.innerText('[data-monitor-key="coils:33"]'), /0 关/)
+  await page.waitForSelector('[data-monitor-key="1:coils:32"]')
+  assert.match(await page.innerText('[data-monitor-key="1:coils:32"]'), /1 开/)
+  assert.match(await page.innerText('[data-monitor-key="1:coils:33"]'), /0 关/)
 
   console.log('master-ui.mjs: ALL CHECKS PASSED')
 } finally {

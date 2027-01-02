@@ -5,7 +5,11 @@ namespace FrameBack.Transport;
 
 internal sealed record TcpSlaveFrame(byte[] RawFrame, ushort TransactionId, byte UnitId, byte[] Pdu);
 
-internal sealed record RtuSlaveFrame(byte[] RawFrame, byte UnitId, byte[] Pdu);
+internal abstract record RtuSlaveInput;
+
+internal sealed record RtuSlaveFrame(byte[] RawFrame, byte UnitId, byte[] Pdu) : RtuSlaveInput;
+
+internal sealed record RtuSlaveNoise(byte[] Raw) : RtuSlaveInput;
 
 internal sealed class TcpSlaveFramer
 {
@@ -72,6 +76,8 @@ internal sealed class TcpSlaveFramer
 
 internal sealed class RtuSlaveFramer
 {
+    private readonly object sync = new();
+    private readonly List<byte> noise = [];
     private byte[] _buffer = new byte[512];
     private int _count;
 
@@ -79,9 +85,27 @@ internal sealed class RtuSlaveFramer
         frame.Length >= 4 &&
         Modbus.Crc16(frame[..^2]) == BinaryPrimitives.ReadUInt16LittleEndian(frame[^2..]);
 
-    public void Append(ReadOnlySpan<byte> data, List<RtuSlaveFrame> output)
+    public void Append(ReadOnlySpan<byte> data, List<RtuSlaveInput> output)
     {
         if (data.IsEmpty) return;
+        lock (sync) AppendCore(data, output);
+    }
+
+    public void Flush(List<RtuSlaveInput> output)
+    {
+        lock (sync)
+        {
+            if (_count > 0)
+            {
+                AddNoise(_buffer.AsSpan(0, _count));
+                _count = 0;
+            }
+            EmitPendingNoise(output);
+        }
+    }
+
+    private void AppendCore(ReadOnlySpan<byte> data, List<RtuSlaveInput> output)
+    {
         EnsureCapacity(_count + data.Length);
         data.CopyTo(_buffer.AsSpan(_count));
         _count += data.Length;
@@ -92,7 +116,7 @@ internal sealed class RtuSlaveFramer
             // Modbus RTU requests only use unit IDs 0..247 and function codes 1..127.
             if (span[0] > 247 || span[1] is 0 or > 127)
             {
-                ShiftLeft(1);
+                Discard(1, output);
                 continue;
             }
             var fn = span[1];
@@ -105,7 +129,7 @@ internal sealed class RtuSlaveFramer
             if (expected == -2)
             {
                 // Known function code has an impossible byte count; resync.
-                ShiftLeft(1);
+                Discard(1, output);
                 continue;
             }
 
@@ -118,30 +142,32 @@ internal sealed class RtuSlaveFramer
                     ShiftLeft(expected);
                     continue;
                 }
-                ShiftLeft(1);
+                if (TryFindFrame(span, 1, out var next))
+                {
+                    AddNoise(span[..next]);
+                    ShiftLeft(next);
+                }
+                else Discard(1, output);
                 continue;
             }
 
             // Unknown function code (e.g. 0x07): scan for a valid CRC boundary.
-            var matched = 0;
-            var limit = Math.Min(_count, 256);
-            for (var len = 4; len <= limit; len++)
-            {
-                if (HasCrc(span[..len]))
-                {
-                    matched = len;
-                    break;
-                }
-            }
+            var matched = ScanCrcAt(span, 0);
             if (matched > 0)
             {
                 EmitFrame(span[..matched], output);
                 ShiftLeft(matched);
                 continue;
             }
+            if (TryFindFrame(span, 1, out var synchronized))
+            {
+                AddNoise(span[..synchronized]);
+                ShiftLeft(synchronized);
+                continue;
+            }
             if (_count >= 256)
             {
-                ShiftLeft(1);
+                Discard(1, output);
                 continue;
             }
             break;
@@ -162,10 +188,73 @@ internal sealed class RtuSlaveFramer
         return 0;
     }
 
-    private static void EmitFrame(ReadOnlySpan<byte> raw, List<RtuSlaveFrame> output)
+    private static int ScanCrcAt(ReadOnlySpan<byte> span, int offset)
     {
+        var available = span.Length - offset;
+        var limit = Math.Min(available, 256);
+        for (var len = 4; len <= limit; len++)
+        {
+            if (HasCrc(span.Slice(offset, len))) return len;
+        }
+        return 0;
+    }
+
+    private static bool TryFindFrame(ReadOnlySpan<byte> span, int startOffset, out int offset)
+    {
+        for (var candidate = startOffset; candidate <= span.Length - 4; candidate++)
+        {
+            if (span[candidate] > 247 || span[candidate + 1] is 0 or > 127) continue;
+            var rest = span[candidate..];
+            var fn = span[candidate + 1];
+            var expected = ExpectedLength(rest, fn);
+            if (expected > 0)
+            {
+                if (rest.Length >= expected && HasCrc(rest[..expected]))
+                {
+                    offset = candidate;
+                    return true;
+                }
+            }
+            else if (expected == 0 && ScanCrcAt(span, candidate) > 0)
+            {
+                offset = candidate;
+                return true;
+            }
+        }
+        offset = 0;
+        return false;
+    }
+
+    private void Discard(int count, List<RtuSlaveInput> output)
+    {
+        AddNoise(_buffer.AsSpan(0, count));
+        ShiftLeft(count);
+        if (noise.Count >= 256) EmitPendingNoise(output);
+    }
+
+    private void AddNoise(ReadOnlySpan<byte> raw)
+    {
+        foreach (var b in raw) noise.Add(b);
+    }
+
+    private void EmitPendingNoise(List<RtuSlaveInput> output)
+    {
+        if (noise.Count == 0) return;
+        var raw = noise.ToArray();
+        noise.Clear();
+        if (output.Count > 0 && output[^1] is RtuSlaveNoise previous)
+        {
+            output[^1] = new RtuSlaveNoise([.. previous.Raw, .. raw]);
+            return;
+        }
+        output.Add(new RtuSlaveNoise(raw));
+    }
+
+    private void EmitFrame(ReadOnlySpan<byte> raw, List<RtuSlaveInput> output)
+    {
+        EmitPendingNoise(output);
         var copy = raw.ToArray();
-        output.Add(new(copy, copy[0], copy[1..^2]));
+        output.Add(new RtuSlaveFrame(copy, copy[0], copy[1..^2]));
     }
 
     public static byte[] BuildResponse(byte unitId, ReadOnlySpan<byte> responsePdu)

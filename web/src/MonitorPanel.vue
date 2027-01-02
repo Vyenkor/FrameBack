@@ -15,7 +15,7 @@ const labels: Record<SlaveArea, string> = {
   inputRegisters: '输入寄存器',
 }
 const rows = computed(() => Object.values(s.monitor.values).sort((a, b) =>
-  a.area.localeCompare(b.area) || a.address - b.address))
+  a.unit - b.unit || a.area.localeCompare(b.area) || a.address - b.address))
 const count = computed(() => rows.value.length)
 function formatted(value: number, bit: boolean) {
   if (bit) return value ? '1 开' : '0 关'
@@ -53,9 +53,9 @@ function selectFormat(event: Event) {
     </div>
     <div v-if="open" id="monitorTable" class="monitorTable">
       <div v-if="!rows.length" class="empty">成功读取 01–04 后自动记录变量</div>
-      <div v-else class="monitorHead mono"><span>数据区</span><span>地址</span><span>当前值</span><span>更新</span><span>变化</span></div>
+      <div v-else class="monitorHead mono"><span>站号</span><span>数据区</span><span>地址</span><span>当前值</span><span>更新</span><span>变化</span></div>
       <div v-for="row in rows" :key="row.key" class="monitorRow mono" :class="{ fresh: fresh(row.changedAt) }" :data-monitor-key="row.key">
-        <span>{{ labels[row.area] }}</span><span>{{ row.address }}</span>
+        <span>{{ row.unit }}</span><span>{{ labels[row.area] }}</span><span>{{ row.address }}</span>
         <strong>{{ formatted(row.value, row.area === 'coils' || row.area === 'discreteInputs') }}</strong>
         <time>{{ row.updated }}</time><span>{{ row.changes || '—' }}</span>
       </div>

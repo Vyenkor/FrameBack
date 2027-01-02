@@ -182,6 +182,51 @@ public sealed class SlaveTransportTests
         Assert.Equal(RtuFrame(0x02, 0x90, 0x03), replyBadCount);
     }
     [Fact]
+    public async Task RtuSlaveRecoversAfterBadCrcAndLogsNoiseBytes()
+    {
+        var wire = new MockSerialWire();
+        var events = Channel.CreateUnbounded<LinkEvent>();
+        await using var link = new Link(wire, tcp: false, e => events.Writer.TryWrite(e), 3000,
+            slave: new SlaveDevice(new SlaveConfig(UnitId: 2)));
+
+        var good = RtuFrame(0x02, 0x03, 0x00, 0x00, 0x00, 0x01);
+        var bad = (byte[])good.Clone();
+        bad[^1] ^= 0x01;
+        wire.Inbound.Writer.TryWrite([.. bad, .. Enumerable.Range(0, 10).SelectMany(_ => good)]);
+
+        for (var i = 0; i < 10; i++)
+            await wire.Outbound.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+
+        var received = new List<LinkEvent>();
+        while (events.Reader.TryRead(out var e)) received.Add(e);
+        var rx = received.Where(e => e.Type == "rx").ToArray();
+        Assert.Equal(11, rx.Length);
+        Assert.Equal("invalid", rx[0].Status);
+        Assert.Equal(BitConverter.ToString(bad).Replace('-', ' '), rx[0].Hex);
+        Assert.Contains("无法解析", rx[0].Note);
+        Assert.Equal(10, rx.Count(e => e.Status != "invalid"));
+    }
+
+    [Fact]
+    public async Task RtuSlaveLogsFullBadCrcFrameAfterIdle()
+    {
+        var wire = new MockSerialWire();
+        var events = Channel.CreateUnbounded<LinkEvent>();
+        await using var link = new Link(wire, tcp: false, e => events.Writer.TryWrite(e), 3000,
+            slave: new SlaveDevice(new SlaveConfig(UnitId: 2)));
+
+        var bad = RtuFrame(0x02, 0x03, 0x00, 0x00, 0x00, 0x01);
+        bad[^1] ^= 0x01;
+        wire.Inbound.Writer.TryWrite(bad);
+
+        var invalid = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("rx", invalid.Type);
+        Assert.Equal("invalid", invalid.Status);
+        Assert.Equal(BitConverter.ToString(bad).Replace('-', ' '), invalid.Hex);
+        Assert.Contains("无法解析", invalid.Note);
+    }
+
+    [Fact]
     public async Task RtuSlaveLogsPartialResponseWriteFailure()
     {
         var wire = new PartialThenFailingSerialWire();
