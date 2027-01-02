@@ -147,6 +147,21 @@ it('closes TCP slave requests for unmatched stations instead of leaving them wai
   expect(s.rounds.map(t=>t.state)).toEqual(['接收','正常'])
 })
 
+it('assigns concurrent TCP slave write failures to the failing master transaction',()=>{
+  const s=newSession('slavefailgroup','TCP',{...parameters(),role:'slave',localIp:'127.0.0.1',localPort:'5020'})
+  const peerA='127.0.0.1:5001'
+  const peerB='127.0.0.1:5002'
+  const req='00 01 00 00 00 06 01 03 00 00 00 01'
+  appendEvent(s,{...base,type:'rx',hex:req,peer:peerA})
+  appendEvent(s,{...base,type:'rx',hex:req,peer:peerB})
+  appendEvent(s,{...base,type:'tx',hex:'00 01',peer:peerA})
+  appendEvent(s,{...base,type:'failed',hex:'',status:'failed',peer:peerA})
+  expect(s.rounds[0].indices).toEqual([0,2,3])
+  expect(s.rounds[0].state).toBe('失败')
+  expect(s.rounds[1].indices).toEqual([1])
+  expect(s.rounds[1].state).toBe('等待')
+})
+
 it('marks a slave transaction failed after a partial response write',()=>{
   const s=newSession('slavepartial','RTU',{...parameters(),role:'slave',serial:'COM3',slaveUnitId:'2'})
   appendEvent(s,{...base,type:'rx',hex:'02 03 00 00 00 01 84 39'})

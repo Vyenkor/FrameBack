@@ -112,8 +112,17 @@ export function appendEvent(s:Session, r:LinkEvent) {
       }
       t ??= newSlaveRound(s, r.time, key)
     } else {
-      const last = s.rounds.at(-1)
-      t = last?.state === '等待' ? last : newSlaveRound(s, r.time, key)
+      if (r.type === 'failed') {
+        const peerPrefix = tcp ? `${r.peer ?? ''}:` : ''
+        for (let i = s.rounds.length - 1; i >= 0; i--) {
+          const candidate = s.rounds[i]
+          if (candidate.state === '等待' && candidate.slaveKey?.startsWith(peerPrefix)) { t = candidate; break }
+        }
+      }
+      if (!t) {
+        const last = s.rounds.at(-1)
+        t = last?.state === '等待' ? last : newSlaveRound(s, r.time, key)
+      }
     }
     t.indices.push(s.rows.length)
     s.rows.push(r)
