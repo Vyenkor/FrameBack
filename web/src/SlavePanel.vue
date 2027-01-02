@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import type { SlaveArea, SlaveDataArea, SlaveDataRule, SlaveDataRuleKind, SlaveResponseMode } from './bridge'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { SlaveArea, SlaveResponseMode } from './bridge'
 import { describe, type Controller, type Session } from './model'
 import PanelGrip from './PanelGrip.vue'
 import Icon from './Icon.vue'
@@ -10,11 +10,17 @@ const emit = defineEmits<{ edited: [], notice: [text: string] }>()
 const s = props.s
 
 type RegFormat = 'U16' | 'I16' | 'HEX'
-const areas: { id: SlaveArea, label: string, codes: string, bit: boolean }[] = [
-  { id: 'coils', label: '线圈', codes: '01/05/0F', bit: true },
-  { id: 'discreteInputs', label: '离散输入', codes: '02', bit: true },
-  { id: 'holdingRegisters', label: '保持寄存器', codes: '03/06/10', bit: false },
-  { id: 'inputRegisters', label: '输入寄存器', codes: '04', bit: false },
+const areas: { id: SlaveArea, label: string, bit: boolean, plcBase: number, plcPrefix: string }[] = [
+  { id: 'coils', label: '线圈', bit: true, plcBase: 1, plcPrefix: '0x' },
+  { id: 'discreteInputs', label: '离散输入', bit: true, plcBase: 10001, plcPrefix: '1x' },
+  { id: 'holdingRegisters', label: '保持寄存器', bit: false, plcBase: 40001, plcPrefix: '4x' },
+  { id: 'inputRegisters', label: '输入寄存器', bit: false, plcBase: 30001, plcPrefix: '3x' },
+]
+const responseModes: { id: SlaveResponseMode, label: string }[] = [
+  { id: 'Normal', label: '正常' },
+  { id: 'Silent', label: '不回复' },
+  { id: 'Delay', label: '延迟回复' },
+  { id: 'Busy', label: '返回异常 06 Busy' },
 ]
 
 const area = ref<SlaveArea>('holdingRegisters')
@@ -23,41 +29,127 @@ const search = ref('')
 const error = ref('')
 const busy = ref(false)
 const drafts = ref<Record<number, string>>({})
-const policyOpen = ref(false)
+const aliasDrafts = ref<Record<number, string>>({})
 
 onMounted(() => {
   if (!s.slave) void props.controller.syncSlaveConfig(s).catch(e => error.value = describe(e))
+  measureTable()
+  if (tableEl.value) {
+    resizeObserver = new ResizeObserver(measureTable)
+    resizeObserver.observe(tableEl.value)
+  }
 })
+onBeforeUnmount(() => resizeObserver?.disconnect())
 
 const activeMeta = computed(() => areas.find(a => a.id === area.value) ?? areas[2])
+const activeWindow = computed(() => s.slave?.areas?.[area.value] ?? { start: 0, quantity: 0 })
 const values = computed<(boolean | number)[]>(() => s.slave ? s.slave[area.value] : [])
-const rows = computed(() => {
+const rowCount = computed(() => {
+  if (s.params.slaveRows === 'fit') return Math.max(1, values.value.length)
+  const n = Number(s.params.slaveRows)
+  return Number.isFinite(n) && n > 0 ? n : 10
+})
+const aliasMap = computed(() => {
+  const map = new Map<number, string>()
+  for (const item of s.params.slaveAliases ?? [])
+    if (item.area === area.value) map.set(item.address, item.alias)
+  return map
+})
+type RowItem = { offset: number, address: number, value: boolean | number, changed: boolean, alias: string }
+type SheetRowItem = RowItem & { slot: number }
+const rows = computed<RowItem[]>(() => {
   const list = values.value
+  const start = activeWindow.value.start
   const q = search.value.trim().toLowerCase()
-  const out: { address: number, hexAddr: string, value: boolean | number, changed: boolean }[] = []
+  const out: RowItem[] = []
   for (let i = 0; i < list.length; i++) {
-    const hexAddr = '0x' + i.toString(16).toUpperCase().padStart(4, '0')
-    if (q && !String(i).includes(q) && !hexAddr.toLowerCase().includes(q)) continue
+    const address = start + i
+    const alias = aliasMap.value.get(address) ?? ''
+    const hexAddr = '0x' + address.toString(16).toUpperCase().padStart(4, '0')
+    const plcAddr = displayAddress(address)
+    const windowAddr = displayWindowAddress(address)
+    if (q && !String(address).includes(q) && !plcAddr.toLowerCase().includes(q) &&
+        !windowAddr.toLowerCase().includes(q) && !hexAddr.toLowerCase().includes(q) && !alias.toLowerCase().includes(q)) continue
     out.push({
-      address: i,
-      hexAddr,
+      offset: i,
+      address,
       value: list[i],
-      changed: !!s.slaveChanged[`${area.value}:${i}`],
+      changed: !!s.slaveChanged[`${area.value}:${address}`],
+      alias,
+    })
+  }
+  return out
+})
+const groups = computed(() => {
+  const size = rowCount.value
+  const out: { key: string, startAddress: number, rows: SheetRowItem[] }[] = []
+  for (let i = 0; i < rows.value.length; i += size) {
+    const chunk = rows.value.slice(i, i + size)
+    out.push({
+      key: String(i / size),
+      startAddress: chunk[0]?.address ?? activeWindow.value.start,
+      rows: chunk.map((row, slot) => ({ ...row, slot })),
     })
   }
   return out
 })
 
-watch([area, format, () => s.slave], () => {
+const tableEl = ref<HTMLElement>()
+const scrollLeft = ref(0)
+const scrollTop = ref(0)
+const viewportWidth = ref(1200)
+const viewportHeight = ref(320)
+const groupWidth = computed(() => 34 +
+  (s.params.slaveHideAlias ? 0 : 128) +
+  (s.params.slaveAddressInCell ? 164 : 112))
+const sheetWidth = computed(() => Math.max(groups.value.length * groupWidth.value, viewportWidth.value))
+const sheetHeight = computed(() => (Math.min(rowCount.value, Math.max(1, rows.value.length)) + 1) * 25)
+const visibleGroups = computed(() => {
+  const width = groupWidth.value
+  const first = Math.max(0, Math.floor(scrollLeft.value / width) - 2)
+  const last = Math.min(groups.value.length, Math.ceil((scrollLeft.value + viewportWidth.value) / width) + 2)
+  return groups.value.slice(first, last).map((group, index) => ({
+    ...group,
+    left: (first + index) * width,
+  }))
+})
+let resizeObserver: ResizeObserver | undefined
+function measureTable() {
+  if (!tableEl.value) return
+  viewportWidth.value = tableEl.value.clientWidth || 1200
+  viewportHeight.value = tableEl.value.clientHeight || 320
+  scrollLeft.value = tableEl.value.scrollLeft
+  scrollTop.value = tableEl.value.scrollTop
+}
+function onTableScroll(event: Event) {
+  const target = event.target as HTMLElement
+  scrollLeft.value = target.scrollLeft
+  scrollTop.value = target.scrollTop
+}
+const visibleRowFirst = computed(() => Math.max(0, Math.floor(scrollTop.value / 25) - 4))
+const visibleRowEnd = computed(() => Math.ceil((scrollTop.value + viewportHeight.value) / 25) + 4)
+function visibleRows(rows: SheetRowItem[]) {
+  return rows.slice(Math.min(visibleRowFirst.value, rows.length), Math.min(visibleRowEnd.value, rows.length))
+}
+
+watch([area, format], () => {
   drafts.value = {}
+  aliasDrafts.value = {}
 })
 
+function displayAddress(address: number) {
+  if (!s.params.slavePlcAddresses) return String(address)
+  return String(activeMeta.value.plcBase + address)
+}
+function displayWindowAddress(address: number) {
+  if (!s.params.slavePlcAddresses) return String(address).padStart(5, '0')
+  return activeMeta.value.plcPrefix + String(address).padStart(4, '0')
+}
 function formatRegister(v: number) {
   if (format.value === 'I16') return String(v > 32767 ? v - 65536 : v)
   if (format.value === 'HEX') return '0x' + v.toString(16).toUpperCase().padStart(4, '0')
   return String(v)
 }
-
 function parseRegister(text: string): number | null {
   const trimmed = text.trim()
   if (!trimmed) return null
@@ -76,16 +168,13 @@ function parseRegister(text: string): number | null {
   const n = Number(trimmed)
   return n >= 0 && n <= 65535 ? n : null
 }
-
 function displayValue(address: number, value: number) {
   return address in drafts.value ? drafts.value[address] : formatRegister(value)
 }
-
 function onInput(address: number, event: Event) {
   error.value = ''
   drafts.value[address] = (event.target as HTMLInputElement).value
 }
-
 async function commitRegister(address: number, current: number) {
   if (!(address in drafts.value)) return
   const text = drafts.value[address]
@@ -112,7 +201,6 @@ async function commitRegister(address: number, current: number) {
     busy.value = false
   }
 }
-
 async function toggleBit(address: number, current: boolean) {
   if (busy.value) return
   error.value = ''
@@ -128,66 +216,46 @@ async function toggleBit(address: number, current: boolean) {
   }
 }
 
-const dataAreas: { id: SlaveDataArea, label: string, bit: boolean }[] = [
-  { id: 'Coils', label: '线圈', bit: true },
-  { id: 'DiscreteInputs', label: '离散输入', bit: true },
-  { id: 'HoldingRegisters', label: '保持寄存器', bit: false },
-  { id: 'InputRegisters', label: '输入寄存器', bit: false },
-]
-const responseModes: { id: SlaveResponseMode, label: string }[] = [
-  { id: 'Normal', label: '正常' },
-  { id: 'Delay', label: '人工延迟' },
-  { id: 'Silent', label: '静默不回复' },
-  { id: 'Exception', label: '固定异常码' },
-]
-const bitKinds: [SlaveDataRuleKind, string][] = [['Toggle', '周期翻转'], ['Random', '随机']]
-const registerKinds: [SlaveDataRuleKind, string][] = [['Increment', '递增加回绕'], ['Random', '随机']]
-const isBitRule = (rule: SlaveDataRule) => rule.area === 'Coils' || rule.area === 'DiscreteInputs'
-const kindOptions = (rule: SlaveDataRule) => isBitRule(rule) ? bitKinds : registerKinds
-function normalizeRule(rule: SlaveDataRule) {
-  const kinds = kindOptions(rule)
-  if (!kinds.some(([kind]) => kind === rule.kind)) rule.kind = kinds[0][0]
-  if (rule.endAddress < rule.startAddress) rule.endAddress = rule.startAddress
+function displayAlias(address: number, alias: string) {
+  return address in aliasDrafts.value ? aliasDrafts.value[address] : alias
 }
-function togglePolicy() {
-  policyOpen.value = !policyOpen.value
-  if (policyOpen.value && s.slaveHeight < 390) s.slaveHeight = 390
+function onAliasInput(address: number, event: Event) {
+  aliasDrafts.value[address] = (event.target as HTMLInputElement).value
 }
-function addRule() {
-  const ruleArea = area.value === 'coils' ? 'Coils' : area.value === 'discreteInputs' ? 'DiscreteInputs'
-    : area.value === 'inputRegisters' ? 'InputRegisters' : 'HoldingRegisters'
-  const bit = ruleArea === 'Coils' || ruleArea === 'DiscreteInputs'
-  s.params.slaveDataRules.push({
-    area: ruleArea, startAddress: 0, endAddress: Math.min(9, Math.max(0, values.value.length - 1)),
-    kind: bit ? 'Toggle' : 'Increment', intervalMs: 1000, step: 1,
-    minValue: 0, maxValue: bit ? 1 : 65535, seed: 1,
-  })
-  void savePolicy()
+function commitAlias(address: number) {
+  if (!(address in aliasDrafts.value)) return
+  const alias = aliasDrafts.value[address].trim().slice(0, 60)
+  delete aliasDrafts.value[address]
+  if (alias === (aliasMap.value.get(address) ?? '')) return
+  const key = `${area.value}:${address}`
+  const next = (s.params.slaveAliases ?? []).filter(item => `${item.area}:${item.address}` !== key)
+  if (alias) next.push({ area: area.value, address, alias })
+  next.sort((a, b) => a.area.localeCompare(b.area) || a.address - b.address)
+  s.params.slaveAliases = next
+  emit('edited')
 }
-function removeRule(index: number) {
-  s.params.slaveDataRules.splice(index, 1)
-  void savePolicy()
-}
-let savingPolicy = false
-let policyQueued = false
-async function savePolicy() {
-  if (savingPolicy) { policyQueued = true; return }
-  savingPolicy = true
+
+let savingResponse = false
+let responseQueued = false
+async function saveResponse() {
+  if (savingResponse) { responseQueued = true; return }
+  savingResponse = true
   error.value = ''
   try {
     do {
-      policyQueued = false
-      for (const rule of s.params.slaveDataRules) normalizeRule(rule)
-      await props.controller.syncSlavePolicy(s)
-    } while (policyQueued)
+      responseQueued = false
+      await props.controller.syncSlaveResponse(s)
+    } while (responseQueued)
     emit('edited')
   } catch (e) {
     error.value = describe(e)
   } finally {
-    savingPolicy = false
+    savingResponse = false
   }
 }
-
+function saveViewOption() {
+  emit('edited')
+}
 async function reset() {
   if (busy.value) return
   error.value = ''
@@ -207,17 +275,26 @@ async function reset() {
 <template>
   <section id="slavePanel" :style="{ '--slave-height': s.slaveHeight + 'px' }">
     <PanelGrip id="slaveGrip" v-model="s.slaveHeight" aria-label="调整从站数据表高度" aria-controls="slaveTable"
-      :min="160" :max="520" :initial="260" reverse />
+      :min="220" :max="680" :initial="460" reverse />
     <div class="bar slaveBar">
       <div class="segment" role="tablist" aria-label="从站数据区">
         <button v-for="item in areas" :key="item.id" type="button" role="tab"
           :data-area="item.id" :aria-selected="area === item.id" :class="{ chosen: area === item.id }"
           @click="area = item.id; error = ''">
-          {{ item.label }}<small class="areaCount">{{ s.slave ? s.slave[item.id].length : 0 }}</small>
+          {{ item.label }}<small class="areaCount">{{ s.slave?.areas?.[item.id]?.quantity ?? 0 }}</small>
         </button>
       </div>
       <div class="tools slaveTools">
         <span class="slaveBadge mono" id="slaveUnitBadge">站号 #{{ s.slave?.unitId ?? s.params.slaveUnitId }}</span>
+        <label class="toolField">Rows
+          <select id="slaveRows" v-model="s.params.slaveRows" aria-label="Rows" @change="saveViewOption">
+            <option value="10">10</option>
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="fit">Fit to Quantity</option>
+          </select>
+        </label>
         <select v-if="!activeMeta.bit" id="slaveFormat" v-model="format" aria-label="寄存器显示格式">
           <option value="U16">无符号 (U16)</option>
           <option value="I16">有符号 (I16)</option>
@@ -226,71 +303,62 @@ async function reset() {
         <label class="slaveSearch"><Icon name="search" />
           <input id="slaveAddrSearch" v-model="search" type="search" placeholder="按地址筛选" aria-label="按地址筛选">
         </label>
-        <button id="slavePolicyToggle" type="button" class="lite" :aria-expanded="policyOpen"
-          @click="togglePolicy"><Icon name="options" />策略</button>
         <button id="slaveReset" type="button" class="lite" :disabled="busy || !s.slave"
           data-tip="恢复为当前会话保存的初始值" @click="reset"><Icon name="reset" />重置</button>
       </div>
     </div>
-    <div v-if="error" id="slaveError" class="bad slaveError" role="alert">{{ error }}</div>
-    <div v-if="policyOpen" id="slavePolicy" class="slavePolicy">
-      <div class="responsePolicy">
-        <label>响应策略
-          <select id="responseMode" v-model="s.params.slaveResponse.mode" @change="savePolicy">
-            <option v-for="mode in responseModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
-          </select>
-        </label>
-        <label v-if="s.params.slaveResponse.mode === 'Delay'">延迟（毫秒）
-          <input id="responseDelay" type="number" min="0" max="10000" v-model.number="s.params.slaveResponse.delayMilliseconds" @change="savePolicy">
-        </label>
-        <label v-if="s.params.slaveResponse.mode === 'Exception'">异常码
-          <input id="responseException" type="number" min="1" max="11" v-model.number="s.params.slaveResponse.exceptionCode" @change="savePolicy">
-        </label>
-        <label class="policyCheck"><input id="writeProtect" type="checkbox" v-model="s.params.slaveResponse.writeProtect" @change="savePolicy">写保护</label>
-      </div>
-      <div class="ruleHead">
-        <strong>数据变化策略</strong>
-        <button id="addDataRule" type="button" class="lite" @click="addRule"><Icon name="plus" />添加规则</button>
-      </div>
-      <div v-if="!s.params.slaveDataRules.length" class="empty policyEmpty">未配置变化规则，从站数据保持静态</div>
-      <div v-for="(rule, index) in s.params.slaveDataRules" :key="index" class="ruleRow" :data-rule="index">
-        <select v-model="rule.area" aria-label="数据区" @change="normalizeRule(rule); savePolicy()">
-          <option v-for="item in dataAreas" :key="item.id" :value="item.id">{{ item.label }}</option>
-        </select>
-        <select v-model="rule.kind" aria-label="变化方式" @change="savePolicy">
-          <option v-for="[kind, label] in kindOptions(rule)" :key="kind" :value="kind">{{ label }}</option>
-        </select>
-        <label>起始<input type="number" min="0" max="65535" v-model.number="rule.startAddress" @change="normalizeRule(rule); savePolicy()"></label>
-        <label>结束<input type="number" min="0" max="65535" v-model.number="rule.endAddress" @change="normalizeRule(rule); savePolicy()"></label>
-        <label>间隔 ms<input type="number" min="50" max="60000" v-model.number="rule.intervalMs" @change="savePolicy()"></label>
-        <label v-if="rule.kind === 'Increment'">步长<input type="number" min="1" max="65535" v-model.number="rule.step" @change="savePolicy()"></label>
-        <template v-if="!isBitRule(rule)">
-          <label>下限<input type="number" min="0" max="65535" v-model.number="rule.minValue" @change="savePolicy()"></label>
-          <label>上限<input type="number" min="0" max="65535" v-model.number="rule.maxValue" @change="savePolicy()"></label>
-        </template>
-        <button type="button" class="lite dangerBtn" :aria-label="'删除规则 ' + (index + 1)" @click="removeRule(index)"><Icon name="trash" /></button>
-      </div>
+    <div class="slaveOptions">
+      <label class="checkOption"><input id="hideAliasColumns" type="checkbox" v-model="s.params.slaveHideAlias" @change="saveViewOption">Hide Alias Columns</label>
+      <label class="checkOption"><input id="plcAddresses" type="checkbox" v-model="s.params.slavePlcAddresses" @change="saveViewOption">PLC Addresses (Base 1)</label>
+      <label class="checkOption"><input id="addressInCell" type="checkbox" v-model="s.params.slaveAddressInCell" @change="saveViewOption">Address in Cell</label>
+      <span class="responseLabel">响应</span>
+      <select id="responseMode" v-model="s.params.slaveResponse.mode" aria-label="响应故障" @change="saveResponse">
+        <option v-for="mode in responseModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
+      </select>
+      <label v-if="s.params.slaveResponse.mode === 'Delay'" class="delayField">毫秒
+        <input id="responseDelay" type="number" min="0" max="10000" v-model.number="s.params.slaveResponse.delayMilliseconds" @change="saveResponse">
+      </label>
     </div>
-    <div id="slaveTable" class="slaveTable" role="region" :aria-label="activeMeta.label + '数据表'">
+    <div v-if="error" id="slaveError" class="bad slaveError" role="alert">{{ error }}</div>
+    <div id="slaveTable" ref="tableEl" class="slaveTable" role="region" :aria-label="activeMeta.label + '数据表'" @scroll.passive="onTableScroll">
       <div v-if="!s.slave" class="empty">正在加载从站数据表…</div>
       <div v-else-if="!rows.length" class="empty">无匹配地址</div>
-      <div v-else class="slaveGrid" :class="{ bitGrid: activeMeta.bit }">
-        <div v-for="row in rows" :key="row.address" class="slaveCell mono"
-          :class="{ masterUpdated: row.changed }" :data-slave-addr="row.address">
-          <span class="cellAddr" :title="row.hexAddr">{{ row.address }}<small>{{ row.hexAddr }}</small></span>
-          <button v-if="activeMeta.bit" type="button" class="bitToggle"
-            :class="{ on: Boolean(row.value) }" :aria-pressed="Boolean(row.value)"
-            :data-slave-toggle="row.address" :disabled="busy"
-            @click="toggleBit(row.address, Boolean(row.value))">
-            {{ row.value ? '1 (ON)' : '0 (OFF)' }}
-          </button>
-          <input v-else class="regInput mono" :data-slave-input="row.address"
-            :aria-label="`${activeMeta.label} 地址 ${row.address}`"
-            :value="displayValue(row.address, Number(row.value))" :disabled="busy"
-            autocomplete="off" spellcheck="false"
-            @input="onInput(row.address, $event)"
-            @blur="commitRegister(row.address, Number(row.value))"
-            @keydown.enter.prevent="commitRegister(row.address, Number(row.value))">
+      <div v-else class="slaveSheet" :class="{ hideAlias: s.params.slaveHideAlias, addressInCell: s.params.slaveAddressInCell }" role="grid" :data-rows-per-group="rowCount"
+        :style="{ width: sheetWidth + 'px', height: sheetHeight + 'px' }">
+        <div v-for="group in visibleGroups" :key="group.key" class="sheetGroup" role="rowgroup" :style="{ left: group.left + 'px' }">
+          <div class="sheetHead" role="row">
+            <span class="rowIndex" role="columnheader"></span>
+            <span v-if="!s.params.slaveHideAlias" class="aliasHead" role="columnheader">Alias</span>
+            <span class="valueHead" role="columnheader">{{ displayWindowAddress(group.startAddress) }}</span>
+          </div>
+          <div class="sheetRows">
+            <div v-for="row in visibleRows(group.rows)" :key="row.address" class="sheetRow mono" role="row"
+              :class="{ masterUpdated: row.changed }" :data-slave-addr="row.address" :style="{ top: row.slot * 25 + 'px' }">
+              <span class="rowIndex" role="rowheader">{{ row.offset }}</span>
+              <input v-if="!s.params.slaveHideAlias" class="aliasInput" :data-slave-alias="row.address"
+                :aria-label="`地址 ${row.address} Alias`" :value="displayAlias(row.address, row.alias)"
+                autocomplete="off" spellcheck="false" maxlength="60"
+                @input="onAliasInput(row.address, $event)"
+                @blur="commitAlias(row.address)"
+                @keydown.enter.prevent="commitAlias(row.address)">
+              <div class="valueCell">
+                <span v-if="s.params.slaveAddressInCell" class="valueAddress">{{ displayAddress(row.address) }} =</span>
+                <button v-if="activeMeta.bit" type="button" class="bitToggle"
+                  :class="{ on: Boolean(row.value) }" :aria-pressed="Boolean(row.value)"
+                  :data-slave-toggle="row.address" :disabled="busy"
+                  @click="toggleBit(row.address, Boolean(row.value))">
+                  {{ row.value ? '1 (ON)' : '0 (OFF)' }}
+                </button>
+                <input v-else class="regInput mono" :data-slave-input="row.address"
+                  :aria-label="`${activeMeta.label} 地址 ${row.address}`"
+                  :value="displayValue(row.address, Number(row.value))" :disabled="busy"
+                  autocomplete="off" spellcheck="false"
+                  @input="onInput(row.address, $event)"
+                  @blur="commitRegister(row.address, Number(row.value))"
+                  @keydown.enter.prevent="commitRegister(row.address, Number(row.value))">
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -102,22 +102,25 @@ public sealed class BridgeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SlavePolicyRejectsInvalidRtuStation()
+    public async Task SlaveResponseRejectsInvalidRtuStation()
     {
         await Call(new { id = 1, action = "create", protocol = "RTU", session = "rtupol" });
         await Call(new
         {
             id = 2,
-            action = "slavePolicy",
+            action = "slaveResponse",
             session = "rtupol",
             slave = new
             {
                 unitId = 0,
-                coils = 1,
-                discreteInputs = 1,
-                holdingRegisters = 1,
-                inputRegisters = 1,
-                response = new { mode = "Normal", delayMilliseconds = 0, exceptionCode = 2, writeProtect = false }
+                areas = new
+                {
+                    coils = new { start = 0, quantity = 1 },
+                    discreteInputs = new { start = 0, quantity = 1 },
+                    holdingRegisters = new { start = 0, quantity = 1 },
+                    inputRegisters = new { start = 0, quantity = 1 }
+                },
+                response = new { mode = "Normal", delayMilliseconds = 0 }
             }
         }, "RTU 从站站号范围为 1 至 247");
         await Call(new { id = 3, action = "closeSession", session = "rtupol" });
@@ -341,10 +344,13 @@ public sealed class BridgeTests : IAsyncLifetime
             slave = new
             {
                 unitId = 3,
-                coils = 16,
-                discreteInputs = 16,
-                holdingRegisters = 16,
-                inputRegisters = 16,
+                areas = new
+                {
+                    coils = new { start = 0, quantity = 16 },
+                    discreteInputs = new { start = 0, quantity = 16 },
+                    holdingRegisters = new { start = 0, quantity = 16 },
+                    inputRegisters = new { start = 0, quantity = 16 }
+                },
                 initialValues = new object[]
                 {
                     new { area = "holdingRegisters", address = 0, value = 123 },
@@ -368,26 +374,27 @@ public sealed class BridgeTests : IAsyncLifetime
         });
         Assert.Equal(456, edited.GetProperty("holdingRegisters")[0].GetInt32());
 
-        var policy = await Call(new
+        var responseUpdate = await Call(new
         {
             id = 40,
-            action = "slavePolicy",
+            action = "slaveResponse",
             session = "slv1",
             slave = new
             {
                 unitId = 3,
-                coils = 16,
-                discreteInputs = 16,
-                holdingRegisters = 16,
-                inputRegisters = 16,
-                dataRules = new object[]
+                areas = new
                 {
-                    new { area = "HoldingRegisters", startAddress = 2, endAddress = 2, kind = "Increment", intervalMs = 60000, step = 1, minValue = 0, maxValue = 65535, seed = 1 }
+                    coils = new { start = 0, quantity = 16 },
+                    discreteInputs = new { start = 0, quantity = 16 },
+                    holdingRegisters = new { start = 0, quantity = 16 },
+                    inputRegisters = new { start = 0, quantity = 16 }
                 },
-                response = new { mode = "Normal", delayMilliseconds = 0, exceptionCode = 2, writeProtect = false }
+                response = new { mode = "Normal", delayMilliseconds = 0 }
             }
         });
-        Assert.Equal(456, policy.GetProperty("holdingRegisters")[0].GetInt32());
+        Assert.Equal(456, responseUpdate.GetProperty("holdingRegisters")[0].GetInt32());
+        Assert.Equal(0, responseUpdate.GetProperty("areas").GetProperty("holdingRegisters").GetProperty("start").GetInt32());
+        Assert.Equal(16, responseUpdate.GetProperty("areas").GetProperty("holdingRegisters").GetProperty("quantity").GetInt32());
 
         var slaveEp = new
         {
@@ -433,7 +440,7 @@ public sealed class BridgeTests : IAsyncLifetime
         await Call(new { id = 43, action = "closeSession", session = "slv1" });
     }
     [Fact]
-    public async Task BridgeAcceptsStrictSlavePolicyConfigurationAndRejectsUnknownNestedFields()
+    public async Task BridgeAcceptsNestedSlaveConfigurationAndRejectsUnknownNestedFields()
     {
         await Call(new { id = 1, action = "create", protocol = "TCP", session = "pol1" });
         var configured = await Call(new
@@ -444,42 +451,54 @@ public sealed class BridgeTests : IAsyncLifetime
             slave = new
             {
                 unitId = 4,
-                coils = 8,
-                discreteInputs = 8,
-                holdingRegisters = 8,
-                inputRegisters = 8,
-                dataRules = new object[]
+                areas = new
                 {
-                    new
-                    {
-                        area = "HoldingRegisters", startAddress = 0, endAddress = 2,
-                        kind = "Increment", intervalMs = 1000, step = 2,
-                        minValue = 10, maxValue = 20, seed = 7
-                    },
-                    new
-                    {
-                        area = "Coils", startAddress = 0, endAddress = 1,
-                        kind = "Toggle", intervalMs = 500, step = 1,
-                        minValue = 0, maxValue = 1, seed = 1
-                    }
+                    coils = new { start = 20, quantity = 8 },
+                    discreteInputs = new { start = 30, quantity = 8 },
+                    holdingRegisters = new { start = 10, quantity = 20 },
+                    inputRegisters = new { start = 100, quantity = 8 }
                 },
-                response = new
+                initialValues = new object[]
                 {
-                    mode = "Normal",
-                    delayMilliseconds = 0,
-                    exceptionCode = 2,
-                    writeProtect = true
-                }
+                    new { area = "holdingRegisters", address = 10, value = 321 },
+                    new { area = "coils", address = 20, value = 1 }
+                },
+                response = new { mode = "Delay", delayMilliseconds = 25 }
             }
         });
         Assert.Equal(4, configured.GetProperty("unitId").GetInt32());
-        var state = await Call(new { id = 3, action = "slaveState", session = "pol1" });
-        Assert.Equal(8, state.GetProperty("holdingRegisters").GetArrayLength());
+        Assert.Equal(10, configured.GetProperty("areas").GetProperty("holdingRegisters").GetProperty("start").GetInt32());
+        Assert.Equal(20, configured.GetProperty("areas").GetProperty("holdingRegisters").GetProperty("quantity").GetInt32());
+        Assert.Equal(321, configured.GetProperty("holdingRegisters")[0].GetInt32());
+        Assert.True(configured.GetProperty("coils")[0].GetBoolean());
 
-        const string badRule = """{"id":4,"action":"slaveConfig","session":"pol1","slave":{"unitId":4,"coils":1,"discreteInputs":1,"holdingRegisters":1,"inputRegisters":1,"dataRules":[{"area":"Coils","startAddress":0,"endAddress":0,"kind":"Toggle","intervalMs":100,"unknown":1}]}}""";
-        await _bridge.DispatchAsync(Origin.Page, badRule);
+        var updated = await Call(new
+        {
+            id = 3,
+            action = "slaveResponse",
+            session = "pol1",
+            slave = new
+            {
+                unitId = 4,
+                areas = new
+                {
+                    coils = new { start = 20, quantity = 8 },
+                    discreteInputs = new { start = 30, quantity = 8 },
+                    holdingRegisters = new { start = 10, quantity = 20 },
+                    inputRegisters = new { start = 100, quantity = 8 }
+                },
+                response = new { mode = "Busy", delayMilliseconds = 0 }
+            }
+        });
+        Assert.Equal(321, updated.GetProperty("holdingRegisters")[0].GetInt32());
+
+        const string badWindow = """{"id":4,"action":"slaveConfig","session":"pol1","slave":{"unitId":4,"areas":{"coils":{"start":0,"quantity":1,"unknown":1}},"response":{"mode":"Normal","delayMilliseconds":0}}}""";
+        await _bridge.DispatchAsync(Origin.Page, badWindow);
         Assert.False(_responses.ContainsKey(4));
-        await Call(new { id = 5, action = "closeSession", session = "pol1" });
+        const string badResponse = """{"id":5,"action":"slaveConfig","session":"pol1","slave":{"unitId":4,"areas":{"coils":{"start":0,"quantity":1}},"response":{"mode":"Busy","delayMilliseconds":0,"writeProtect":true}}}""";
+        await _bridge.DispatchAsync(Origin.Page, badResponse);
+        Assert.False(_responses.ContainsKey(5));
+        await Call(new { id = 6, action = "closeSession", session = "pol1" });
     }
 
 }

@@ -1,17 +1,30 @@
-import type { SlaveArea, SlaveCell, SlaveDataArea, SlaveDataRule, SlaveDataRuleKind, SlaveResponseMode, SlaveResponsePolicy } from './bridge'
+import type { SlaveAlias, SlaveArea, SlaveAreaWindow, SlaveCell, SlaveResponseMode, SlaveResponseSettings } from './bridge'
 import { parameters, validate, type TcpRole } from './model'
 import { shortDirectory } from './terminal'
 import type { WorkSession } from './workspace'
 
 interface SlaveProfileFields {
   slaveUnitId?: string
+  slaveCoilsStart?: string
+  slaveCoilsQuantity?: string
+  slaveDiscreteInputsStart?: string
+  slaveDiscreteInputsQuantity?: string
+  slaveHoldingRegistersStart?: string
+  slaveHoldingRegistersQuantity?: string
+  slaveInputRegistersStart?: string
+  slaveInputRegistersQuantity?: string
+  slaveInitialValues?: SlaveCell[]
+  slaveAliases?: SlaveAlias[]
+  slaveResponse?: SlaveResponseSettings
+  slaveRows?: string
+  slaveHideAlias?: boolean
+  slavePlcAddresses?: boolean
+  slaveAddressInCell?: boolean
+  // Inputs accepted only for migrating pre-window history.
   slaveCoils?: string
   slaveDiscreteInputs?: string
   slaveHoldingRegisters?: string
   slaveInputRegisters?: string
-  slaveInitialValues?: SlaveCell[]
-  slaveDataRules?: SlaveDataRule[]
-  slaveResponse?: SlaveResponsePolicy
 }
 type Profile =
   ({ mode: 'TCP', role?: TcpRole, ip: string, port: string, localIp?: string, localPort?: string } & SlaveProfileFields) |
@@ -20,56 +33,18 @@ type Profile =
 export type SavedSession = Profile & { opened: number }
 const key = 'FrameBack.sessionHistory.v1'
 const validAreas: SlaveArea[] = ['coils', 'discreteInputs', 'holdingRegisters', 'inputRegisters']
+const validResponseModes: SlaveResponseMode[] = ['Normal', 'Silent', 'Delay', 'Busy']
 
-const validDataAreas: SlaveDataArea[] = ['Coils', 'DiscreteInputs', 'HoldingRegisters', 'InputRegisters']
-const validRuleKinds: SlaveDataRuleKind[] = ['Increment', 'Random', 'Toggle']
-const validResponseModes: SlaveResponseMode[] = ['Normal', 'Delay', 'Silent', 'Exception']
-const dataAreaToCellArea: Record<SlaveDataArea, SlaveArea> = {
-  Coils: 'coils',
-  DiscreteInputs: 'discreteInputs',
-  HoldingRegisters: 'holdingRegisters',
-  InputRegisters: 'inputRegisters',
-}
 function integer(raw: unknown, min: number, max: number, fallback: number) {
   return typeof raw === 'number' && Number.isInteger(raw) && raw >= min && raw <= max ? raw : fallback
 }
-function sanitizeDataRules(raw: unknown, sizes: Record<SlaveArea, number>): SlaveDataRule[] {
-  if (!Array.isArray(raw)) return []
-  const rules: SlaveDataRule[] = []
-  for (const item of raw.slice(0, 32)) {
-    if (!item || typeof item !== 'object') continue
-    const value = item as Record<string, unknown>
-    const area = value.area as SlaveDataArea
-    if (!validDataAreas.includes(area)) continue
-    const kind = value.kind as SlaveDataRuleKind
-    if (!validRuleKinds.includes(kind)) continue
-    const bit = area === 'Coils' || area === 'DiscreteInputs'
-    if (bit ? kind === 'Increment' : kind === 'Toggle') continue
-    const startAddress = integer(value.startAddress, 0, 65535, -1)
-    const endAddress = integer(value.endAddress, 0, 65535, -1)
-    const intervalMs = integer(value.intervalMs, 50, 60000, -1)
-    const step = integer(value.step, 1, 65535, 1)
-    const minValue = integer(value.minValue, 0, 65535, 0)
-    const maxValue = integer(value.maxValue, 0, 65535, 65535)
-    const seed = integer(value.seed, 0, 2147483647, 1)
-    if (startAddress < 0 || endAddress < startAddress || endAddress >= sizes[dataAreaToCellArea[area]] ||
-        intervalMs < 0 || minValue > maxValue) continue
-    rules.push({ area, startAddress, endAddress, kind, intervalMs, step, minValue, maxValue, seed })
-  }
-  return rules
+function text(raw: unknown, fallback: string) {
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : fallback
 }
-function sanitizeResponse(raw: unknown): SlaveResponsePolicy {
-  const value = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  const mode = validResponseModes.includes(value.mode as SlaveResponseMode) ? value.mode as SlaveResponseMode : 'Normal'
-  return {
-    mode,
-    delayMilliseconds: integer(value.delayMilliseconds, 0, 10000, 0),
-    exceptionCode: integer(value.exceptionCode, 1, 11, 2),
-    writeProtect: value.writeProtect === true,
-  }
+function inside(cell: SlaveCell, window: SlaveAreaWindow) {
+  return cell.address >= window.start && cell.address < window.start + window.quantity
 }
-
-function sanitizeInitialValues(raw: unknown, sizes: Record<SlaveArea, number>): SlaveCell[] {
+function sanitizeInitialValues(raw: unknown, windows: Record<SlaveArea, SlaveAreaWindow>): SlaveCell[] {
   if (!Array.isArray(raw)) return []
   const map = new Map<string, SlaveCell>()
   for (const item of raw) {
@@ -77,37 +52,77 @@ function sanitizeInitialValues(raw: unknown, sizes: Record<SlaveArea, number>): 
     const { area, address, value } = item as Record<string, unknown>
     if (typeof area !== 'string' || !validAreas.includes(area as SlaveArea)) continue
     const typedArea = area as SlaveArea
-    if (typeof address !== 'number' || !Number.isInteger(address) || address < 0 || address >= sizes[typedArea]) continue
+    if (typeof address !== 'number' || !Number.isInteger(address)) continue
+    const cell = { area: typedArea, address, value: typeof value === 'number' ? value : -1 }
+    if (!inside(cell, windows[typedArea])) continue
     const maxVal = typedArea === 'coils' || typedArea === 'discreteInputs' ? 1 : 65535
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > maxVal) continue
+    if (!Number.isInteger(value) || typeof value !== 'number' || value < 0 || value > maxVal) continue
     if (value === 0) map.delete(`${typedArea}:${address}`)
     else map.set(`${typedArea}:${address}`, { area: typedArea, address, value })
   }
   return [...map.values()].sort((a, b) => a.area.localeCompare(b.area) || a.address - b.address)
 }
+function sanitizeAliases(raw: unknown, windows: Record<SlaveArea, SlaveAreaWindow>): SlaveAlias[] {
+  if (!Array.isArray(raw)) return []
+  const map = new Map<string, SlaveAlias>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const { area, address, alias } = item as Record<string, unknown>
+    if (typeof area !== 'string' || !validAreas.includes(area as SlaveArea)) continue
+    if (typeof address !== 'number' || !Number.isInteger(address) || typeof alias !== 'string') continue
+    const typedArea = area as SlaveArea
+    const cell = { area: typedArea, address, value: 0 }
+    if (!inside(cell, windows[typedArea])) continue
+    const cleaned = alias.trim().slice(0, 60)
+    if (!cleaned) map.delete(`${typedArea}:${address}`)
+    else map.set(`${typedArea}:${address}`, { area: typedArea, address, alias: cleaned })
+  }
+  return [...map.values()].sort((a, b) => a.area.localeCompare(b.area) || a.address - b.address)
+}
+function sanitizeResponse(raw: unknown): SlaveResponseSettings {
+  const value = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+  const mode = validResponseModes.includes(value.mode as SlaveResponseMode) ? value.mode as SlaveResponseMode : 'Normal'
+  return {
+    mode,
+    delayMilliseconds: integer(value.delayMilliseconds, 0, 10000, 0),
+  }
+}
 
-function slaveFields(a: SlaveProfileFields): Required<SlaveProfileFields> {
+function slaveFields(a: SlaveProfileFields): SlaveProfileFields {
   const defaults = parameters()
-  const slaveUnitId = typeof a.slaveUnitId === 'string' && a.slaveUnitId.trim() ? a.slaveUnitId.trim() : defaults.slaveUnitId
-  const slaveCoils = typeof a.slaveCoils === 'string' && a.slaveCoils.trim() ? a.slaveCoils.trim() : defaults.slaveCoils
-  const slaveDiscreteInputs = typeof a.slaveDiscreteInputs === 'string' && a.slaveDiscreteInputs.trim() ? a.slaveDiscreteInputs.trim() : defaults.slaveDiscreteInputs
-  const slaveHoldingRegisters = typeof a.slaveHoldingRegisters === 'string' && a.slaveHoldingRegisters.trim() ? a.slaveHoldingRegisters.trim() : defaults.slaveHoldingRegisters
-  const slaveInputRegisters = typeof a.slaveInputRegisters === 'string' && a.slaveInputRegisters.trim() ? a.slaveInputRegisters.trim() : defaults.slaveInputRegisters
-  const sizes: Record<SlaveArea, number> = {
-    coils: +slaveCoils || 0,
-    discreteInputs: +slaveDiscreteInputs || 0,
-    holdingRegisters: +slaveHoldingRegisters || 0,
-    inputRegisters: +slaveInputRegisters || 0,
+  const read = (key: keyof SlaveProfileFields, legacy: keyof SlaveProfileFields, fallback: string) =>
+    text(a[key], text(a[legacy], fallback))
+  const slaveCoilsStart = text(a.slaveCoilsStart, '0')
+  const slaveCoilsQuantity = read('slaveCoilsQuantity', 'slaveCoils', defaults.slaveCoilsQuantity)
+  const slaveDiscreteInputsStart = text(a.slaveDiscreteInputsStart, '0')
+  const slaveDiscreteInputsQuantity = read('slaveDiscreteInputsQuantity', 'slaveDiscreteInputs', defaults.slaveDiscreteInputsQuantity)
+  const slaveHoldingRegistersStart = text(a.slaveHoldingRegistersStart, '0')
+  const slaveHoldingRegistersQuantity = read('slaveHoldingRegistersQuantity', 'slaveHoldingRegisters', defaults.slaveHoldingRegistersQuantity)
+  const slaveInputRegistersStart = text(a.slaveInputRegistersStart, '0')
+  const slaveInputRegistersQuantity = read('slaveInputRegistersQuantity', 'slaveInputRegisters', defaults.slaveInputRegistersQuantity)
+  const windows: Record<SlaveArea, SlaveAreaWindow> = {
+    coils: { start: +slaveCoilsStart || 0, quantity: +slaveCoilsQuantity || 0 },
+    discreteInputs: { start: +slaveDiscreteInputsStart || 0, quantity: +slaveDiscreteInputsQuantity || 0 },
+    holdingRegisters: { start: +slaveHoldingRegistersStart || 0, quantity: +slaveHoldingRegistersQuantity || 0 },
+    inputRegisters: { start: +slaveInputRegistersStart || 0, quantity: +slaveInputRegistersQuantity || 0 },
   }
   return {
-    slaveUnitId,
-    slaveCoils,
-    slaveDiscreteInputs,
-    slaveHoldingRegisters,
-    slaveInputRegisters,
-    slaveInitialValues: sanitizeInitialValues(a.slaveInitialValues, sizes),
-    slaveDataRules: sanitizeDataRules(a.slaveDataRules, sizes),
+    slaveUnitId: text(a.slaveUnitId, defaults.slaveUnitId),
+    slaveCoilsStart,
+    slaveCoilsQuantity,
+    slaveDiscreteInputsStart,
+    slaveDiscreteInputsQuantity,
+    slaveHoldingRegistersStart,
+    slaveHoldingRegistersQuantity,
+    slaveInputRegistersStart,
+    slaveInputRegistersQuantity,
+    slaveInitialValues: sanitizeInitialValues(a.slaveInitialValues, windows),
+    slaveAliases: sanitizeAliases(a.slaveAliases, windows),
     slaveResponse: sanitizeResponse(a.slaveResponse),
+    slaveRows: ['10', '20', '50', '100', 'fit'].includes(String(a.slaveRows)) ? String(a.slaveRows) : defaults.slaveRows,
+    slaveHideAlias: a.slaveHideAlias === true,
+    slavePlcAddresses: a.slavePlcAddresses === true,
+    slaveAddressInCell: a.slaveAddressInCell === true,
   }
 }
 
@@ -152,8 +167,12 @@ function identityProfile(data: Profile | undefined) {
   if (!data || (data.mode !== 'TCP' && data.mode !== 'RTU') || data.role !== 'slave') return data
   const copy: Record<string, unknown> = { ...data }
   delete copy.slaveInitialValues
-  delete copy.slaveDataRules
+  delete copy.slaveAliases
   delete copy.slaveResponse
+  delete copy.slaveRows
+  delete copy.slaveHideAlias
+  delete copy.slavePlcAddresses
+  delete copy.slaveAddressInCell
   return copy
 }
 export function sameProfile(s: WorkSession, saved: SavedSession) {

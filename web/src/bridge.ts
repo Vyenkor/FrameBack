@@ -1,46 +1,39 @@
 export type Status = '' | 'sent' | 'reply' | 'exception' | 'timeout' | 'failed' | 'closed'
 export type SlaveArea = 'coils' | 'discreteInputs' | 'holdingRegisters' | 'inputRegisters'
-export type SlaveDataArea = 'Coils' | 'DiscreteInputs' | 'HoldingRegisters' | 'InputRegisters'
-export type SlaveDataRuleKind = 'Increment' | 'Random' | 'Toggle'
-export type SlaveResponseMode = 'Normal' | 'Delay' | 'Silent' | 'Exception'
-export interface SlaveDataRule {
-  area: SlaveDataArea
-  startAddress: number
-  endAddress: number
-  kind: SlaveDataRuleKind
-  intervalMs: number
-  step: number
-  minValue: number
-  maxValue: number
-  seed: number
+export type SlaveResponseMode = 'Normal' | 'Silent' | 'Delay' | 'Busy'
+export interface SlaveAreaWindow {
+  start: number
+  quantity: number
 }
-export interface SlaveResponsePolicy {
+export interface SlaveAreaWindows {
+  coils: SlaveAreaWindow
+  discreteInputs: SlaveAreaWindow
+  holdingRegisters: SlaveAreaWindow
+  inputRegisters: SlaveAreaWindow
+}
+export interface SlaveResponseSettings {
   mode: SlaveResponseMode
   delayMilliseconds: number
-  exceptionCode: number
-  writeProtect: boolean
 }
 export interface SlaveCell {
   area: SlaveArea
   address: number
   value: number
 }
+export interface SlaveAlias {
+  area: SlaveArea
+  address: number
+  alias: string
+}
 export interface SlaveConfig {
   unitId: number
-  coils: number
-  discreteInputs: number
-  holdingRegisters: number
-  inputRegisters: number
+  areas: SlaveAreaWindows
   initialValues?: SlaveCell[]
-  dataRules?: SlaveDataRule[]
-  response?: SlaveResponsePolicy
+  response?: SlaveResponseSettings
 }
 export interface SlaveSnapshot {
   unitId: number
-  coilsCount: number
-  discreteInputsCount: number
-  holdingRegistersCount: number
-  inputRegistersCount: number
+  areas: SlaveAreaWindows
   coils: boolean[]
   discreteInputs: boolean[]
   holdingRegisters: number[]
@@ -88,7 +81,7 @@ declare global {
 
 export type Action = 'create' | 'ports' | 'localIps' | 'closeSession' | 'open' | 'disconnect' | 'linkInfo' | 'signals' | 'preview' |
   'send' | 'close' | 'minimize' | 'maximize' | 'command' | 'interrupt' | 'defaultDir' | 'browseDir' |
-  'slaveState' | 'slaveConfig' | 'slavePolicy' | 'slaveReset' | 'slaveEdit'
+  'slaveState' | 'slaveConfig' | 'slaveResponse' | 'slaveReset' | 'slaveEdit'
 export type Call = <T = void>(action: Action, session?: string, args?: object) => Promise<T>
 
 export function connectBridge(port: NativePort, receive: (notice: Exclude<Notice, Response>) => void): Call {

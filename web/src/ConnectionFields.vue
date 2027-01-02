@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Protocol, Connection, ConnectionKey, SessionRole } from './model'
+import type { Protocol, Connection, SessionRole } from './model'
 
 const props = withDefaults(defineProps<{
   protocol: Protocol, model: Connection, ports: string[], localIps?: string[], prefix?: string, locked?: boolean, invalid?: string
 }>(), { localIps: () => ['127.0.0.1'], prefix: '', locked: false })
 const emit = defineEmits<{ change: [], refresh: [] }>()
-type TextKey = Exclude<ConnectionKey, 'dtr' | 'rts' | 'role' | 'slaveInitialValues' | 'slaveDataRules' | 'slaveResponse'>
+type TextKey = Exclude<{ [K in keyof Connection]: Connection[K] extends string ? K : never }[keyof Connection], 'role'>
 type Field = { key: TextKey, title: string, width: number, list?: { value: string, label: string }[], placeholder?: string }
 const slaveMode = computed(() => props.model.role === 'slave' || props.model.role === 'server')
 const fields = computed<Field[]>(() => {
@@ -40,10 +40,14 @@ const fields = computed<Field[]>(() => {
 })
 const slaveFields: { key: TextKey, title: string, placeholder: string }[] = [
   { key: 'slaveUnitId', title: '站号', placeholder: '1' },
-  { key: 'slaveCoils', title: '线圈', placeholder: '100' },
-  { key: 'slaveDiscreteInputs', title: '离散输入', placeholder: '100' },
-  { key: 'slaveHoldingRegisters', title: '保持寄存器', placeholder: '100' },
-  { key: 'slaveInputRegisters', title: '输入寄存器', placeholder: '100' },
+  { key: 'slaveCoilsStart', title: '线圈协议起始', placeholder: '0' },
+  { key: 'slaveCoilsQuantity', title: '线圈数量', placeholder: '100' },
+  { key: 'slaveDiscreteInputsStart', title: '离散输入协议起始', placeholder: '0' },
+  { key: 'slaveDiscreteInputsQuantity', title: '离散输入数量', placeholder: '100' },
+  { key: 'slaveHoldingRegistersStart', title: '保持寄存器协议起始', placeholder: '0' },
+  { key: 'slaveHoldingRegistersQuantity', title: '保持寄存器数量', placeholder: '100' },
+  { key: 'slaveInputRegistersStart', title: '输入寄存器协议起始', placeholder: '0' },
+  { key: 'slaveInputRegistersQuantity', title: '输入寄存器数量', placeholder: '100' },
 ]
 function setRole(role: SessionRole) {
   if (props.locked || props.model.role === role) return

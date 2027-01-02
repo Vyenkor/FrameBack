@@ -1,5 +1,5 @@
 import { appendEvent, type Round } from './transactions'
-import type { Call, LinkEvent, LinkInfo, PeerInfo, SlaveArea, SlaveCell, SlaveConfig, SlaveDataRule, SlaveResponsePolicy, SlaveSnapshot, Status } from './bridge'
+import type { Call, LinkEvent, LinkInfo, PeerInfo, SlaveAlias, SlaveArea, SlaveAreaWindow, SlaveCell, SlaveConfig, SlaveResponseSettings, SlaveSnapshot, Status } from './bridge'
 import { bytesToHex, decodeFormat, isFormatEmpty, type ConversionFormat } from './conversion'
 import { getMessageTableState, matchesRound } from './messageTable'
 import { newMonitor } from './monitor'
@@ -30,13 +30,17 @@ export const parameters = (sessionCount = 0) => ({
   localIp: '', localPort: '',
   serial: '', speed: '9600', bits: '8', parity: '无', stop: '1', dtr: false, rts: false,
   slaveUnitId: '1',
-  slaveCoils: '100',
-  slaveDiscreteInputs: '100',
-  slaveHoldingRegisters: '100',
-  slaveInputRegisters: '100',
+  slaveCoilsStart: '0', slaveCoilsQuantity: '100',
+  slaveDiscreteInputsStart: '0', slaveDiscreteInputsQuantity: '100',
+  slaveHoldingRegistersStart: '0', slaveHoldingRegistersQuantity: '100',
+  slaveInputRegistersStart: '0', slaveInputRegistersQuantity: '100',
   slaveInitialValues: [] as SlaveCell[],
-  slaveDataRules: [] as SlaveDataRule[],
-  slaveResponse: { mode: 'Normal', delayMilliseconds: 0, exceptionCode: 2, writeProtect: false } as SlaveResponsePolicy,
+  slaveAliases: [] as SlaveAlias[],
+  slaveResponse: { mode: 'Normal', delayMilliseconds: 0 } as SlaveResponseSettings,
+  slaveRows: '10',
+  slaveHideAlias: false,
+  slavePlcAddresses: false,
+  slaveAddressInCell: false,
 })
 export type Issue = { key: ConnectionKey, message: string }
 function validIpv4(ip: string) {
@@ -49,27 +53,28 @@ function validPort(port: string) {
 function validRange(text: string, min: number, max: number) {
   return /^\d+$/.test(text.trim()) && +text.trim() >= min && +text.trim() <= max
 }
+export function slaveWindows(p: Connection) {
+  return {
+    coils: { start: +p.slaveCoilsStart, quantity: +p.slaveCoilsQuantity },
+    discreteInputs: { start: +p.slaveDiscreteInputsStart, quantity: +p.slaveDiscreteInputsQuantity },
+    holdingRegisters: { start: +p.slaveHoldingRegistersStart, quantity: +p.slaveHoldingRegistersQuantity },
+    inputRegisters: { start: +p.slaveInputRegistersStart, quantity: +p.slaveInputRegistersQuantity },
+  }
+}
+function insideWindow(cell: SlaveCell, window: SlaveAreaWindow) {
+  return cell.address >= window.start && cell.address < window.start + window.quantity
+}
 export function buildSlaveConfig(p: Connection): SlaveConfig {
-  const coils = +p.slaveCoils
-  const discreteInputs = +p.slaveDiscreteInputs
-  const holdingRegisters = +p.slaveHoldingRegisters
-  const inputRegisters = +p.slaveInputRegisters
-  const initialValues = (p.slaveInitialValues ?? []).filter(cell => {
-    const limit = cell.area === 'coils' ? coils
-      : cell.area === 'discreteInputs' ? discreteInputs
-      : cell.area === 'holdingRegisters' ? holdingRegisters
-      : inputRegisters
-    return cell.address >= 0 && cell.address < limit
-  })
+  const areas = slaveWindows(p)
+  const initialValues = (p.slaveInitialValues ?? []).filter(cell => insideWindow(cell, areas[cell.area]))
   return {
     unitId: +p.slaveUnitId,
-    coils,
-    discreteInputs,
-    holdingRegisters,
-    inputRegisters,
+    areas,
     initialValues,
-    dataRules: (p.slaveDataRules ?? []).map(rule => ({ ...rule })),
-    response: { ...(p.slaveResponse ?? { mode: 'Normal' as const, delayMilliseconds: 0, exceptionCode: 2, writeProtect: false }) },
+    response: {
+      mode: p.slaveResponse?.mode ?? 'Normal',
+      delayMilliseconds: p.slaveResponse?.delayMilliseconds ?? 0,
+    },
   }
 }
 function validateSlaveFields(protocol: Protocol, p: Connection): Issue | null {
@@ -77,35 +82,26 @@ function validateSlaveFields(protocol: Protocol, p: Connection): Issue | null {
   const maxUnit = protocol === 'RTU' ? 247 : 255
   if (!validRange(p.slaveUnitId, minUnit, maxUnit))
     return { key: 'slaveUnitId', message: `站号范围为 ${minUnit} 至 ${maxUnit}` }
-  const areas: [keyof Pick<Connection, 'slaveCoils' | 'slaveDiscreteInputs' | 'slaveHoldingRegisters' | 'slaveInputRegisters'>, string][] = [
-    ['slaveCoils', '线圈'],
-    ['slaveDiscreteInputs', '离散输入'],
-    ['slaveHoldingRegisters', '保持寄存器'],
-    ['slaveInputRegisters', '输入寄存器'],
+  const areas: { start: keyof Connection, quantity: keyof Connection, label: string }[] = [
+    { start: 'slaveCoilsStart', quantity: 'slaveCoilsQuantity', label: '线圈' },
+    { start: 'slaveDiscreteInputsStart', quantity: 'slaveDiscreteInputsQuantity', label: '离散输入' },
+    { start: 'slaveHoldingRegistersStart', quantity: 'slaveHoldingRegistersQuantity', label: '保持寄存器' },
+    { start: 'slaveInputRegistersStart', quantity: 'slaveInputRegistersQuantity', label: '输入寄存器' },
   ]
-  for (const [key, label] of areas) {
-    if (!validRange(p[key], 1, 4096))
-      return { key, message: `${label}数量范围为 1 至 4096` }
-  }
-  const sizes = {
-    Coils: coilsSize(p.slaveCoils), DiscreteInputs: coilsSize(p.slaveDiscreteInputs),
-    HoldingRegisters: coilsSize(p.slaveHoldingRegisters), InputRegisters: coilsSize(p.slaveInputRegisters),
-  }
-  for (const rule of p.slaveDataRules ?? []) {
-    const bit = rule.area === 'Coils' || rule.area === 'DiscreteInputs'
-    const validKind = bit ? rule.kind === 'Toggle' || rule.kind === 'Random' : rule.kind === 'Increment' || rule.kind === 'Random'
-    if (!validKind || rule.startAddress < 0 || rule.endAddress < rule.startAddress || rule.endAddress >= sizes[rule.area] ||
-        rule.intervalMs < 50 || rule.intervalMs > 60000 || rule.step < 1 || rule.step > 65535 ||
-        rule.minValue < 0 || rule.minValue > rule.maxValue || rule.maxValue > 65535)
-      return { key: 'slaveDataRules', message: '请检查数据变化策略的地址、类型、间隔和上下限' }
+  for (const item of areas) {
+    const startText = String(p[item.start])
+    const quantityText = String(p[item.quantity])
+    if (!validRange(startText, 0, 65535))
+      return { key: item.start, message: `${item.label}起始地址范围为 0 至 65535` }
+    if (!validRange(quantityText, 1, 65536))
+      return { key: item.quantity, message: `${item.label}数量范围为 1 至 65536` }
+    if (+startText.trim() + +quantityText.trim() > 65536)
+      return { key: item.quantity, message: `${item.label}起始地址加数量不能超过 65536` }
   }
   const response = p.slaveResponse
-  if (response && (response.delayMilliseconds < 0 || response.delayMilliseconds > 10000 || response.exceptionCode < 1 || response.exceptionCode > 11))
-    return { key: 'slaveDataRules', message: '请检查响应策略的延迟和异常码' }
+  if (response && (response.delayMilliseconds < 0 || response.delayMilliseconds > 10000))
+    return { key: 'slaveResponse', message: '延迟回复范围为 0 至 10000 毫秒' }
   return null
-}
-function coilsSize(text: string) {
-  return /^\d+$/.test(text.trim()) ? +text.trim() : 0
 }
 export function validate(protocol: Protocol, p: Connection): Issue | null {
   if (protocol === 'RTU') {
@@ -150,9 +146,9 @@ const selection = () => ({ start: 0, end: 0, scroll: 0 })
 export type Session = ReturnType<typeof newSession>
 export function newSession(id: string, protocol: Protocol, params: Connection) {
   return {
-    id, protocol, params: { ...params, slaveInitialValues: [...(params.slaveInitialValues ?? [])], slaveDataRules: (params.slaveDataRules ?? []).map(rule => ({ ...rule })), slaveResponse: { ...params.slaveResponse } }, generation: 0, opening: false, disconnecting: false,
+    id, protocol, params: { ...params, slaveInitialValues: (params.slaveInitialValues ?? []).map(cell => ({ ...cell })), slaveAliases: (params.slaveAliases ?? []).map(item => ({ ...item })), slaveResponse: { ...params.slaveResponse } }, generation: 0, opening: false, disconnecting: false,
     localAddress: '', remoteAddress: '', peers: [] as PeerInfo[], targetPeer: '',
-    slave: null as SlaveSnapshot | null, slaveHeight: 260, slaveChanged: {} as Record<string, number>,
+    slave: null as SlaveSnapshot | null, slaveHeight: 460, slaveChanged: {} as Record<string, number>,
     issue: null as Issue | null, linkError: '', openFailed: false, busy: false, closed: false,
     raw: '', sendFormat: 'HEX' as ConversionFormat, assisted: false, editingHex: false, frame: '', touched: false,
     autoCRC: false, checksum: 'none' as ChecksumMode, lastChecksum: 'crc' as Exclude<ChecksumMode, 'none'>, series: null as Series | null, librarySending: false,
@@ -298,9 +294,9 @@ export class Controller {
     return snapshot
   }
 
-  async syncSlavePolicy(s: Session) {
+  async syncSlaveResponse(s: Session) {
     if (s.closed) return null
-    const snapshot = await this.call<SlaveSnapshot>('slavePolicy', s.id, { slave: buildSlaveConfig(s.params) })
+    const snapshot = await this.call<SlaveSnapshot>('slaveResponse', s.id, { slave: buildSlaveConfig(s.params) })
     if (!s.closed && snapshot) s.slave = snapshot
     return snapshot
   }
@@ -351,8 +347,10 @@ export class Controller {
       for (const area of areas) {
         const oldArr = prev[area]
         const newArr = snapshot[area]
+        const start = snapshot.areas[area]?.start ?? 0
+        const sameWindow = prev.areas?.[area]?.start === start && oldArr.length === newArr.length
         for (let i = 0; i < newArr.length; i++) {
-          if (oldArr[i] !== newArr[i]) s.slaveChanged[`${area}:${i}`] = now
+          if (sameWindow && oldArr[i] !== newArr[i]) s.slaveChanged[`${area}:${start + i}`] = now
         }
       }
     }

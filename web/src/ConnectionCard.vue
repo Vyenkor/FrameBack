@@ -28,8 +28,11 @@ const signalsOnly = computed(() => {
   const s = props.s, d = draft.value, p = s.params
   return s.protocol === 'RTU' && !!s.generation &&
     d.role === p.role && d.serial === p.serial && d.speed === p.speed && d.bits === p.bits && d.parity === p.parity && d.stop === p.stop &&
-    d.slaveUnitId === p.slaveUnitId && d.slaveCoils === p.slaveCoils && d.slaveDiscreteInputs === p.slaveDiscreteInputs &&
-    d.slaveHoldingRegisters === p.slaveHoldingRegisters && d.slaveInputRegisters === p.slaveInputRegisters &&
+    d.slaveUnitId === p.slaveUnitId &&
+    d.slaveCoilsStart === p.slaveCoilsStart && d.slaveCoilsQuantity === p.slaveCoilsQuantity &&
+    d.slaveDiscreteInputsStart === p.slaveDiscreteInputsStart && d.slaveDiscreteInputsQuantity === p.slaveDiscreteInputsQuantity &&
+    d.slaveHoldingRegistersStart === p.slaveHoldingRegistersStart && d.slaveHoldingRegistersQuantity === p.slaveHoldingRegistersQuantity &&
+    d.slaveInputRegistersStart === p.slaveInputRegistersStart && d.slaveInputRegistersQuantity === p.slaveInputRegistersQuantity &&
     (d.dtr !== p.dtr || d.rts !== p.rts)
 })
 const applyLabel = computed(() => {
