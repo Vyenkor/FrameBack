@@ -124,6 +124,39 @@ it('groups concurrent TCP slave responses with the requesting master and transac
   expect(s.rounds.map(t=>t.state)).toEqual(['正常','正常'])
 })
 
+it('keeps an RTU unicast response out of an earlier broadcast transaction',()=>{
+  const s=newSession('rtubroadcast','RTU',{...parameters(),role:'slave',serial:'COM3',slaveUnitId:'2'})
+  appendEvent(s,{...base,type:'rx',hex:'00 06 00 00 00 99 48 71'})
+  appendEvent(s,{...base,type:'rx',hex:'02 03 00 00 00 01 84 39'})
+  appendEvent(s,{...base,type:'tx',hex:'02 03 02 00 55 3C 7B',status:'sent'})
+  expect(s.rounds).toHaveLength(2)
+  expect(s.rounds[0].indices).toEqual([0])
+  expect(s.rounds[1].indices).toEqual([1,2])
+  expect(s.rounds.map(t=>t.state)).toEqual(['接收','正常'])
+})
+
+it('closes TCP slave requests for unmatched stations instead of leaving them waiting',()=>{
+  const s=newSession('tcpstation','TCP',{...parameters(),role:'slave',localIp:'127.0.0.1',localPort:'5020',slaveUnitId:'1'})
+  const peer='127.0.0.1:5001'
+  appendEvent(s,{...base,type:'rx',hex:'00 01 00 00 00 06 02 03 00 00 00 01',peer})
+  appendEvent(s,{...base,type:'rx',hex:'00 01 00 00 00 06 01 03 00 00 00 01',peer})
+  appendEvent(s,{...base,type:'tx',hex:'00 01 00 00 00 05 01 03 02 00 2A',status:'sent',peer})
+  expect(s.rounds).toHaveLength(2)
+  expect(s.rounds[0].indices).toEqual([0])
+  expect(s.rounds[1].indices).toEqual([1,2])
+  expect(s.rounds.map(t=>t.state)).toEqual(['接收','正常'])
+})
+
+it('marks a slave transaction failed after a partial response write',()=>{
+  const s=newSession('slavepartial','RTU',{...parameters(),role:'slave',serial:'COM3',slaveUnitId:'2'})
+  appendEvent(s,{...base,type:'rx',hex:'02 03 00 00 00 01 84 39'})
+  appendEvent(s,{...base,type:'tx',hex:'02 03'})
+  appendEvent(s,{...base,type:'failed',hex:'',status:'failed',note:'从站响应串口写入中断，已发送 2 字节'})
+  expect(s.rounds).toHaveLength(1)
+  expect(s.rounds[0].indices).toEqual([0,1,2])
+  expect(s.rounds[0].state).toBe('失败')
+})
+
 it('exports the peer address as the final CSV field and leaves it empty when absent',()=>{
   const t:Round={id:1,time:base.time,indices:[],open:false,state:'正常',format:'U16'}
   const rows=[

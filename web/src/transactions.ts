@@ -39,6 +39,14 @@ function newSlaveRound(s: Session, time: string, key: string) {
   s.rounds.push(round)
   return round
 }
+function slaveExpectsResponse(s: Session, r: LinkEvent, tcp: boolean) {
+  const data = bytes(r.hex)
+  const unit = tcp ? data[6] : data[0]
+  if (unit == null) return false
+  if (!tcp && unit === 0) return false
+  if (unit !== +s.params.slaveUnitId) return false
+  return s.params.slaveResponse.mode !== 'Silent'
+}
 
 export function hasCRC(data:number[]) {
   if (data.length < 4) return false
@@ -96,8 +104,13 @@ export function appendEvent(s:Session, r:LinkEvent) {
     if (r.type === 'rx') {
       t = newSlaveRound(s, r.time, key)
       decode(t, bytes(r.hex), tcp)
+      if (!slaveExpectsResponse(s, r, tcp)) t.state = '接收'
     } else if (r.type === 'tx') {
-      t = s.rounds.find(round => round.state === '等待' && round.slaveKey === key) ?? newSlaveRound(s, r.time, key)
+      for (let i = s.rounds.length - 1; i >= 0; i--) {
+        const candidate = s.rounds[i]
+        if (candidate.state === '等待' && candidate.slaveKey === key) { t = candidate; break }
+      }
+      t ??= newSlaveRound(s, r.time, key)
     } else {
       const last = s.rounds.at(-1)
       t = last?.state === '等待' ? last : newSlaveRound(s, r.time, key)
@@ -107,6 +120,8 @@ export function appendEvent(s:Session, r:LinkEvent) {
     if (r.type === 'tx' && r.status) {
       t.state = r.status === 'exception' ? '异常' : r.status === 'sent' ? '正常' : '失败'
       t.response = r.hex || undefined
+    } else if (r.type === 'failed' && r.status === 'failed') {
+      t.state = '失败'
     }
     return pruneTransactions(s)
   }
