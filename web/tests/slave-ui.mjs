@@ -134,6 +134,9 @@ try {
 
   await page.waitForSelector('#slavePanel')
   assert.equal(await page.locator('#request').count(), 0)
+  await page.click('#slaveReset')
+  await page.waitForSelector('#notice:not([hidden])')
+  assert.match(await page.locator('#notice').innerText(), /已恢复从站初始值/)
 
   const layout = await page.evaluate(() => {
     const slave = document.getElementById('slavePanel')

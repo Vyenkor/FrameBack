@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import lockup from '../../assets/FrameBack-lockup.svg'
 import { sameProfile, historyDetail, historyName, historyTime, type SavedSession } from './history'
 import { connectBridge } from './bridge'
@@ -56,6 +56,25 @@ const ports = ref<string[]>([])
 const localIps = ref<string[]>(['127.0.0.1'])
 const menu = ref<{ target: WorkSession, x: number, y: number }>()
 const error = ref('')
+const slaveNotice = ref('')
+const slaveUndo = ref<() => void>()
+let slaveFeedback: ReturnType<typeof setTimeout> | undefined
+function hideSlaveNotice() {
+  clearTimeout(slaveFeedback)
+  slaveNotice.value = ''
+  slaveUndo.value = undefined
+}
+function notifySlave(message: string, restore?: () => void) {
+  hideSlaveNotice()
+  slaveNotice.value = message
+  slaveUndo.value = restore
+  slaveFeedback = setTimeout(hideSlaveNotice, restore ? 5000 : 2400)
+}
+function routeDeviceNotice(message: string, restore?: () => void) {
+  if (request.value) request.value.notify(message, restore)
+  else notifySlave(message, restore)
+}
+watch(() => current.value.id, hideSlaveNotice)
 const native = window.chrome?.webview
 const controller = native ? new Controller(connectBridge(native, notice => {
   if (notice.type === 'window') { maximized.value = notice.maximized; return }
@@ -265,7 +284,10 @@ onMounted(() => {
     }
   })
 })
-onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
+onUnmounted(() => {
+  desktopRail.removeEventListener('change', onRailWidth)
+  clearTimeout(slaveFeedback)
+})
 </script>
 
 <template>
@@ -347,13 +369,14 @@ onUnmounted(() => desktopRail.removeEventListener('change', onRailWidth))
   <main ref="panel" :key="current.id" :data-session="current.id">
     <div v-if="error" role="alert" class="bad">{{ error }}</div>
     <template v-else-if="device && controller">
-      <SlavePanel v-if="isSlave(device)" :s="device" :controller="controller" @edited="workspace.history.record(device)" />
+      <SlavePanel v-if="isSlave(device)" :s="device" :controller="controller" @edited="workspace.history.record(device)" @notice="notifySlave" />
       <MessageLog :s="device" :timer-text="seriesText(device)" :running="running(device)" @save="library?.saveHistory($event)"
-        @reuse="request?.reuse($event)" @notice="(message, undo) => request?.notify(message, undo)" />
+        @reuse="request?.reuse($event)" @notice="routeDeviceNotice" />
       <template v-if="!isSlave(device)">
         <MonitorPanel :s="device" />
         <RequestPanel ref="request" :s="device" :controller="controller" />
       </template>
+      <div v-if="isSlave(device)" id="notice" role="status" :hidden="!slaveNotice">{{ slaveNotice }}<button v-if="slaveUndo" @click="slaveUndo?.()">撤销</button></div>
     </template>
     <TerminalPanel v-else-if="shell && controller" :s="shell" :call="controller.call" />
     <div v-else id="startPage">
