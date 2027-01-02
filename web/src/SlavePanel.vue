@@ -31,6 +31,7 @@ const busy = ref(false)
 const displayOpen = ref(false)
 const drafts = ref<Record<number, string>>({})
 const aliasDrafts = ref<Record<number, string>>({})
+const responseDelayDraft = ref(String(s.params.slaveResponse.delayMilliseconds))
 
 onMounted(() => {
   if (!s.slave) void props.controller.syncSlaveConfig(s).catch(e => error.value = describe(e))
@@ -228,7 +229,7 @@ function onInput(address: number, event: Event) {
   error.value = ''
   drafts.value[address] = (event.target as HTMLInputElement).value
 }
-async function commitRegister(address: number, current: number) {
+async function commitRegister(address: number) {
   if (!(address in drafts.value)) return
   const text = drafts.value[address]
   delete drafts.value[address]
@@ -241,7 +242,6 @@ async function commitRegister(address: number, current: number) {
         : `地址 ${address} 需要 0 至 65535 的整数`
     return
   }
-  if (parsed === current) return
   error.value = ''
   busy.value = true
   try {
@@ -291,11 +291,14 @@ function commitAlias(address: number) {
 let savingResponse = false
 let responseQueued = false
 async function saveResponse() {
-  const delay = s.params.slaveResponse.delayMilliseconds
-  if (s.params.slaveResponse.mode === 'Delay' &&
-      (typeof delay !== 'number' || !Number.isInteger(delay) || delay < 0 || delay > 10000)) {
-    error.value = '延迟回复范围为 0 至 10000 毫秒'
-    return
+  if (s.params.slaveResponse.mode === 'Delay') {
+    const text = String(responseDelayDraft.value ?? '').trim()
+    const delay = Number(text)
+    if (!text || !Number.isInteger(delay) || delay < 0 || delay > 10000) {
+      error.value = '延迟回复范围为 0 至 10000 毫秒'
+      return
+    }
+    s.params.slaveResponse.delayMilliseconds = delay
   }
   if (savingResponse) { responseQueued = true; return }
   savingResponse = true
@@ -376,7 +379,7 @@ async function reset() {
             <option v-for="mode in responseModes" :key="mode.id" :value="mode.id">{{ mode.label }}</option>
           </select>
           <label v-if="s.params.slaveResponse.mode === 'Delay'" class="delayField">毫秒
-            <input id="responseDelay" type="number" min="0" max="10000" v-model.number="s.params.slaveResponse.delayMilliseconds" @change="saveResponse">
+            <input id="responseDelay" type="number" min="0" max="10000" v-model="responseDelayDraft" @blur="saveResponse" @keydown.enter.prevent="saveResponse">
           </label>
         </div>
         <button id="slaveReset" type="button" class="lite" :disabled="busy || !s.slave"
@@ -433,8 +436,8 @@ async function reset() {
                   :value="displayValue(row.address, Number(row.value))" :disabled="busy"
                   autocomplete="off" spellcheck="false"
                   @input="onInput(row.address, $event)"
-                  @blur="commitRegister(row.address, Number(row.value))"
-                  @keydown.enter.prevent="commitRegister(row.address, Number(row.value))"
+                  @blur="commitRegister(row.address)"
+                  @keydown.enter.prevent="commitRegister(row.address)"
                   @keydown="onCellKeydown(row.address, $event, Number(row.value))">
               </div>
             </div>
