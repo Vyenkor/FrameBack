@@ -358,7 +358,7 @@ async function reset() {
           </select>
         </div>
         <label class="slaveSearch"><Icon name="search" />
-          <input id="slaveAddrSearch" v-model="search" type="search" placeholder="搜索地址或别名" aria-label="搜索地址或别名">
+          <input id="slaveAddrSearch" v-model="search" type="search" placeholder="搜索地址或名称" aria-label="搜索地址或名称">
         </label>
         <button id="slaveDisplayButton" type="button" class="lite displayButton" popovertarget="slaveDisplayMenu"
           aria-haspopup="dialog" aria-controls="slaveDisplayMenu" :aria-expanded="displayOpen" data-tip="表格显示选项">
@@ -379,7 +379,7 @@ async function reset() {
     </div>
     <div id="slaveDisplayMenu" popover="auto" role="dialog" aria-label="表格显示选项" @toggle="onDisplayToggle">
       <strong>表格显示</strong>
-      <label class="checkOption"><input id="hideAliasColumns" type="checkbox" v-model="s.params.slaveHideAlias" @change="saveViewOption">隐藏别名列</label>
+      <label class="checkOption"><input id="hideAliasColumns" type="checkbox" v-model="s.params.slaveHideAlias" @change="saveViewOption">隐藏名称列</label>
       <label class="checkOption"><input id="plcAddresses" type="checkbox" v-model="s.params.slavePlcAddresses" @change="saveViewOption">PLC 地址（从 1 开始）</label>
       <label class="checkOption"><input id="addressInCell" type="checkbox" v-model="s.params.slaveAddressInCell" @change="saveViewOption">单元格显示地址</label>
       <small>值单元格支持方向键移动，Enter 提交，Esc 放弃。</small>
@@ -389,7 +389,7 @@ async function reset() {
       <div v-if="!s.slave" class="empty">正在加载从站数据表…</div>
       <div v-else-if="!rows.length" class="empty slaveEmpty">
         <template v-if="search.trim()">
-          <strong>没有找到匹配的地址或别名</strong>
+          <strong>没有找到匹配的地址或名称</strong>
           <p>当前搜索：{{ search.trim() }}</p>
           <button id="clearSlaveSearch" type="button" class="lite" @click="clearSearch">清除搜索</button>
         </template>
@@ -400,7 +400,7 @@ async function reset() {
         <div v-for="group in visibleGroups" :key="group.key" class="sheetGroup" role="rowgroup" :style="{ left: group.left + 'px' }">
           <div class="sheetHead" role="row">
             <span class="rowIndex" role="columnheader"></span>
-            <span v-if="!s.params.slaveHideAlias" class="aliasHead" role="columnheader">别名</span>
+            <span v-if="!s.params.slaveHideAlias" class="aliasHead" role="columnheader">名称</span>
             <span class="valueHead" role="columnheader">{{ displayWindowAddress(group.startAddress) }}</span>
           </div>
           <div class="sheetRows">
@@ -408,8 +408,8 @@ async function reset() {
               :class="{ masterUpdated: row.changed }" :data-slave-addr="row.address" :style="{ top: row.slot * 25 + 'px' }">
               <span class="rowIndex" role="rowheader">{{ displayRowIndex(row) }}</span>
               <input v-if="!s.params.slaveHideAlias" class="aliasInput" :data-slave-alias="row.address"
-                :aria-label="`地址 ${row.address} 别名`" :value="displayAlias(row.address, row.alias)"
-                placeholder="命名" autocomplete="off" spellcheck="false" maxlength="60"
+                :aria-label="`地址 ${row.address} 名称`" :value="displayAlias(row.address, row.alias)"
+                placeholder="名称" autocomplete="off" spellcheck="false" maxlength="60"
                 @input="onAliasInput(row.address, $event)"
                 @blur="commitAlias(row.address)"
                 @keydown.enter.prevent="commitAlias(row.address)">

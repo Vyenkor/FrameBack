@@ -390,7 +390,7 @@ try {
     assert.match(await p.locator('#linkCard .endpointPair').innerText(), new RegExp('127\\.0\\.0\\.1:' + serverPort))
     await p.keyboard.press('Escape')
   } finally { remoteClient.destroy() }
-  checks.push('TCP 服务端本地监听、远端客户端接入、目标选择及双向真机字节收发')
+  checks.push('TCP 从站本地监听、远端主站接入、目标选择及双向真机字节收发')
   await fs.writeFile(path.join(evidence,'workspace.json'),JSON.stringify({checks,errors:app.errors},null,2))
   console.log('Workspace checks passed',checks.length)
 } catch (error) {

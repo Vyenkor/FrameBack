@@ -457,7 +457,7 @@ export class Controller {
       if (packet !== undefined) {
         const check = await this.call<Preview>('preview', s.id, { version, kind:'raw', text:packet })
         if (check.error || !check.length || check.hex !== packet) throw Error(check.error || '请核对报文')
-        if (generation === s.generation && !stillSelected(s, saved)) throw Error('客户端已变更，请重新确认')
+        if (generation === s.generation && !stillSelected(s, saved)) throw Error('主站已变更，请重新确认')
         if (!active() || generation !== s.generation || s.closed || s.disconnecting || !s.busy ||
             version !== s.version || running(s)) {
           if (!s.closed && version === s.version) {

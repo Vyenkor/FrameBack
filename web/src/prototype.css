@@ -481,7 +481,7 @@ input,select,#streamTools button,#request .tools button,#linkCard button{height:
 }
 
 #grid.byRound #head span{text-align:left}
-.registers select{width:106px}
+.registers select{width:138px}
 #request #send[aria-disabled=true]{background:#e7e9ec;color:#525760}
 #request #send[aria-disabled=true] kbd{background:none}
 #request .previewLine .bad{white-space:normal}

@@ -28,6 +28,14 @@ it('decodes only complete matched data across reads, retaining the actual chunks
   expect(registers(t,true)[1].value).toBe('0000000000000000')
   expect(registers({...t,response:reply.slice(0,-3)},true)).toEqual([])
 })
+it('uses consistent bit state text in decoded write-single-coil transactions',()=>{
+  const s=newSession('bits','TCP',parameters())
+  appendEvent(s,{...base,type:'tx',hex:'00 01 00 00 00 06 01 05 00 10 FF 00'})
+  expect(s.rounds[0].value).toBe('1 开')
+  appendEvent(s,{...base,type:'tx',hex:'00 02 00 00 00 06 01 05 00 10 00 00'})
+  expect(s.rounds[1].value).toBe('0 关')
+})
+
 it('preserves timeout and excludes unsolicited traffic from the success denominator',()=>{
   const s=newSession('2','TCP',parameters())
   appendEvent(s,{...base,type:'tx',hex:request})

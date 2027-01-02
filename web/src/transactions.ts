@@ -2,7 +2,7 @@ import type { LinkEvent } from './bridge'
 import { functions, isSlave, type Session } from './model'
 import { decodeReadResponse, updateMonitor } from './monitor'
 
-export const formats = {U16:'无符号', I16:'有符号', HEX:'十六进制', BIN:'二进制', Float:'浮点'}
+export const formats = {U16:'无符号 (U16)', I16:'有符号 (I16)', HEX:'十六进制 (HEX)', BIN:'二进制 (BIN)', Float:'浮点 (Float)'}
 type Format = keyof typeof formats
 export interface Round {
   id:number
@@ -48,7 +48,7 @@ function decode(t:Round, data:number[], tcp:boolean) {
     t.addr = data[i+1]*256+data[i+2]
     const word = data[i+3]*256+data[i+4]
     if (t.fn<=4) t.qty = word
-    else t.value = t.fn===5 && (word===65280 || !word) ? (word ? '开':'关') : word
+    else t.value = t.fn===5 && (word===65280 || !word) ? (word ? '1 开':'0 关') : word
   } else if (t.fn === 15 || t.fn === 16) {
     if (tcp ? data.length < 13 || data[2] || data[3] || (data[4]*256+data[5]) !== data.length - 6
             : data.length < 9 || !hasCRC(data)) return

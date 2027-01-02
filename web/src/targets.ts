@@ -10,7 +10,7 @@ export const isManualServer = (s: Pick<Session, 'protocol' | 'params'>) =>
 export function targetIssue(s: Session) {
   if (!isManualServer(s)) return ''
   if (!s.peers.length) return '等待主站连接'
-  if (s.targetPeer !== 'all' && !s.peers.some(p => p.id === s.targetPeer)) return '请选择目标'
+  if (s.targetPeer !== 'all' && !s.peers.some(p => p.id === s.targetPeer)) return '请选择主站'
   return ''
 }
 

@@ -123,7 +123,7 @@ try {
   await p.waitForSelector('#packetConfirm:disabled')
   await dialog.getByRole('button',{name:'取消'}).click()
   assert.equal(await p.inputValue('#peerTarget'),'all')
-  assert.equal(await p.innerText('#peerTarget option:checked'),'全部客户端（1）')
+  assert.equal(await p.innerText('#peerTarget option:checked'),'全部主站（1）')
   await transmit('#send',c)
   const e = await join('E')
   await transmit('#send',e)

@@ -392,17 +392,17 @@ onBeforeUnmount(() => {
     <span v-if="s.resultNote" class="connectionStatus" id="resultNote" role="status">{{ s.resultNote }}</span>
     <div id="timerStatus" :class="{ running }" role="status" aria-live="polite">{{ timerText }}</div>
     <div id="streamTools">
-      <div class="segment"><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始帧</button><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button></div>
+      <div class="segment"><button id="frames" :aria-pressed="raw" :class="{chosen:raw}" @click="view(true)">原始报文</button><button id="transactions" :aria-pressed="!raw" :class="{chosen:!raw}" @click="view(false)">事务</button></div>
       <i v-if="last" class="lastState" :class="last==='正常'?'green':last==='超时'?'amber':last==='失败'||last==='异常'?'red':''" :title="last" :aria-label="last"><Icon :name="last==='正常'?'ok':last==='等待'||last==='超时'?'clock':last==='接收'||last==='回显'?'RX':'error'"/></i>
       <label class="packetSearch"><Icon name="search"/><input id="findPacket" v-model="state.search" type="search" placeholder="搜索" aria-label="搜索报文"></label>
       <button id="clearFilter" class="lite" :hidden="!filtered" @click="clearFilters()">清除筛选</button>
       <button id="logFormat" class="lite" :aria-label="'报文显示格式：' + state.format + '，切换为 ' + nextFormat(state.format)"
         :data-tip="'切换为 ' + nextFormat(state.format)" @click="cycleLogFormat"><Icon name="swap"/>{{ state.format }}</button>
-      <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出对比':'对比' }}</button>
+      <button id="compare" class="lite" :aria-pressed="state.comparing" :disabled="!state.comparing && !comparable" @click="toggleCompare"><Icon name="compare"/>{{ state.comparing?'退出字节对比':'字节对比' }}</button>
       <button id="exportLog" class="lite" :disabled="!visibleRounds.length" @click="exportLog"><Icon name="download"/>导出</button>
       <button id="clearLog" class="lite" :disabled="!s.rows.length||s.busy||running" @click="clearLog"><Icon name="trash"/>清空</button>
     </div>
-    <div id="choose" :hidden="!state.comparing">已选 {{ state.picked.length }} / 2<button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">查看差异</button></div>
+    <div id="choose" :hidden="!state.comparing">已选 {{ state.picked.length }} / 2<button id="viewDiff" class="primary" :disabled="!canCompare" @click="showDiff">字节对比</button></div>
     <div id="grid" ref="grid" :class="{comparing:state.comparing,byRound:!raw}" @scroll="onScroll">
       <div class="row head" id="head">
         <component :is="raw?'div':'span'" v-for="(label,i) in headers" :key="i" :class="{th:raw||i<5}">

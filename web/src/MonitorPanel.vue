@@ -18,7 +18,7 @@ const rows = computed(() => Object.values(s.monitor.values).sort((a, b) =>
   a.area.localeCompare(b.area) || a.address - b.address))
 const count = computed(() => rows.value.length)
 function formatted(value: number, bit: boolean) {
-  if (bit) return value ? '1 (ON)' : '0 (OFF)'
+  if (bit) return value ? '1 开' : '0 关'
   if (s.monitor.format === 'I16') return String(value > 32767 ? value - 65536 : value)
   if (s.monitor.format === 'HEX') return '0x' + value.toString(16).toUpperCase().padStart(4, '0')
   if (s.monitor.format === 'BIN') return value.toString(2).padStart(16, '0')
@@ -40,8 +40,8 @@ function selectFormat(event: Event) {
       </button>
       <div class="tools">
         <select id="monitorFormat" :value="s.monitor.format" aria-label="监控显示格式" @change="selectFormat">
-          <option value="U16">U16</option><option value="I16">I16</option>
-          <option value="HEX">HEX</option><option value="BIN">BIN</option>
+          <option value="U16">无符号 (U16)</option><option value="I16">有符号 (I16)</option>
+          <option value="HEX">十六进制 (HEX)</option><option value="BIN">二进制 (BIN)</option>
         </select>
         <button id="monitorPause" type="button" class="lite" @click="s.monitor.paused = !s.monitor.paused">
           <Icon :name="s.monitor.paused ? 'send' : 'stop'" />{{ s.monitor.paused ? '继续' : '暂停' }}

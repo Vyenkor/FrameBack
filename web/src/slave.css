@@ -114,7 +114,7 @@
 .monitorTitle svg{width:12px;height:12px;transition:transform 120ms ease}.closed .monitorTitle svg{transform:rotate(-90deg)}
 .monitorTitle small{color:var(--muted);font-weight:400}
 #monitorPanel .tools{display:flex;align-items:center;gap:6px}
-#monitorPanel select{height:25px;border:1px solid #cbd0d7;border-radius:5px;background:white;font-size:12px;padding:0 5px}
+#monitorPanel select{width:136px;height:25px;border:1px solid #cbd0d7;border-radius:5px;background:white;font-size:12px;padding:0 22px 0 7px}
 #monitorPanel .tools button{height:25px;padding:0 7px;font-size:12px;gap:4px}
 .monitorTable{max-height:132px;overflow:auto;padding:0 12px 8px;border-top:1px solid #e9eaee}
 .monitorHead,.monitorRow{display:grid;grid-template-columns:minmax(72px,1.1fr) 64px minmax(110px,1.3fr) 104px 52px;gap:8px;align-items:center;padding:4px 6px;font-size:12px}

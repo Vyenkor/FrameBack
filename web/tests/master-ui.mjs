@@ -46,7 +46,11 @@ try {
             result = { hex: value, length: value ? value.split(' ').length : 0, fields: null, error: value ? null : '请输入十六进制报文', invalidField: value ? null : 'raw' }
           } else if (msg.action === 'send') {
             const request = hex(msg.text)
-            const response = '00 01 00 00 00 07 01 03 04 00 2A 00 2B'
+            const parts = request.split(' ')
+            const tid = parts.slice(0, 2).join(' ')
+            const response = parts[7] === '01'
+              ? `${tid} 00 00 00 04 01 01 01 01`
+              : `${tid} 00 00 00 07 01 03 04 00 2A 00 2B`
             setTimeout(() => emit({ type: 'event', session: msg.session, generation: msg.generation,
               data: { type: 'tx', time: now(), hex: request, note: '', status: '' } }), 0)
             setTimeout(() => emit({ type: 'event', session: msg.session, generation: msg.generation,
@@ -85,6 +89,9 @@ try {
   assert.match(await page.innerText('[data-monitor-key="holdingRegisters:0"]'), /42/)
   assert.match(await page.innerText('[data-monitor-key="holdingRegisters:1"]'), /43/)
   assert.match(await page.innerText('#monitorPanel'), /保持寄存器/)
+  assert.equal(await page.locator('#monitorFormat option:checked').innerText(), '无符号 (U16)')
+  await page.selectOption('#monitorFormat', 'BIN')
+  assert.equal(await page.locator('#monitorFormat option:checked').innerText(), '二进制 (BIN)')
 
   const before = await page.innerText('#timerStatus')
   await page.click('#timer')
@@ -95,8 +102,16 @@ try {
 
   await page.click('#monitorPause')
   assert.match(await page.innerText('#monitorPause'), /继续/)
+  await page.click('#monitorPause')
   await page.click('#monitorClear')
   assert.match(await page.innerText('#monitorTable'), /成功读取 01–04 后自动记录变量/)
+
+  await page.fill('#raw', '00 02 00 00 00 06 01 01 00 20 00 02')
+  await page.waitForSelector('#send:not([aria-disabled])')
+  await page.click('#send')
+  await page.waitForSelector('[data-monitor-key="coils:32"]')
+  assert.match(await page.innerText('[data-monitor-key="coils:32"]'), /1 开/)
+  assert.match(await page.innerText('[data-monitor-key="coils:33"]'), /0 关/)
 
   console.log('master-ui.mjs: ALL CHECKS PASSED')
 } finally {
